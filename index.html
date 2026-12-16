@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0f">
+<meta name="description" content="ARJO Story for Android and Windows: make story and post images with templates, text, stickers, filters, drafts, and exact-size watermark-free export. Works offline. By A.R.J.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<title>ARJO Story</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#stageWrap">Skip to canvas</a>
+<header id="topbar">
+  <div class="brand" aria-label="ARJO Story">
+    <span class="brand-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect x="18" y="18" width="476" height="476" rx="108" fill="#0b0b0f" stroke="#d90429" stroke-width="16"/><rect x="150" y="66" width="212" height="380" rx="34" fill="#d90429" stroke="#f5d66e" stroke-width="10"/><rect x="150" y="66" width="212" height="86" rx="34" fill="#ff2e4d"/><rect x="150" y="118" width="212" height="34" fill="#ff2e4d"/><circle cx="256" cy="109" r="24" fill="#0b0b0f" stroke="#f5d66e" stroke-width="8"/><path d="M256 176 L272 222 L320 224 L282 253 L296 300 L256 272 L216 300 L230 253 L192 224 L240 222 Z" fill="#f5d66e" stroke="#0b0b0f" stroke-width="8" stroke-linejoin="round"/><rect x="188" y="330" width="136" height="20" rx="10" fill="#0b0b0f"/><rect x="206" y="366" width="100" height="16" rx="8" fill="#f5d66e"/><circle cx="112" cy="130" r="16" fill="#f5d66e"/><circle cx="404" cy="382" r="20" fill="#d90429" stroke="#f5d66e" stroke-width="7"/><path d="M404 128 l7 20 20 7 -20 7 -7 20 -7 -20 -20 -7 20 -7 Z" fill="#f5d66e"/><path d="M108 352 l6 17 17 6 -17 6 -6 17 -6 -17 -17 -6 17 -6 Z" fill="#ff2e4d"/></svg></span>
+    <span class="brand-text"><strong>ARJO Story</strong><small>ARJO · A.R.J</small></span>
+  </div>
+  <label class="name-wrap"><span class="sr-only">Design name</span><input id="designName" type="text" maxlength="80" value="Untitled design" autocomplete="off"></label>
+  <div class="top-actions">
+    <button id="undoBtn" class="icon-btn" type="button" aria-label="Undo" title="Undo (Ctrl+Z)">↩</button>
+    <button id="redoBtn" class="icon-btn" type="button" aria-label="Redo" title="Redo (Ctrl+Shift+Z)">↪</button>
+    <button id="newBtn" class="ghost-btn" type="button">New</button>
+    <button id="saveBtn" class="ghost-btn" type="button">Save draft</button>
+    <button id="exportBtn" class="primary-btn" type="button">Export</button>
+  </div>
+</header>
+<div id="layout">
+  <nav id="menu" aria-label="ARJO Story tools"></nav>
+  <main id="stageWrap" tabindex="-1" aria-label="Design canvas">
+    <div id="stageMeta"><span id="formatMeta"></span><span id="dirtyMeta" role="status"></span></div>
+    <div id="canvasBox">
+      <canvas id="canvas" aria-label="Design preview. Drag layers to move them." role="img"></canvas>
+    </div>
+    <p id="stageHint">Drag layers to move · gold corner resizes · top handle rotates</p>
+  </main>
+  <aside id="panel" aria-label="Tool panel">
+    <div class="panel-head">
+      <button id="panelBack" class="icon-btn" type="button" aria-label="Back to canvas">←</button>
+      <h2 id="panelTitle">Templates</h2>
+      <button id="panelClose" class="icon-btn" type="button" aria-label="Close panel">✕</button>
+    </div>
+    <div id="panelBody"></div>
+  </aside>
+</div>
+<div id="modalRoot"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<input id="photoInput" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+<input id="draftInput" type="file" accept="application/json,.json" hidden>
+<script src="core.js"></script>
+<script src="guide.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

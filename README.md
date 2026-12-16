@@ -1,0 +1,69 @@
+# ARJO Story
+
+Story and post image maker for Android and Windows, by A.R.J.
+
+Make bold story and post images with templates, photo backgrounds, text
+layers, drawn stickers, filters, effects, drafts, and exact-size
+watermark-free export. Works fully offline. No account. No tracking.
+Photos and designs stay on your device.
+
+## Formats
+
+| Format | Size |
+| --- | --- |
+| Story 9:16 | 1080 × 1920 |
+| Square 1:1 | 1080 × 1080 |
+| Portrait 4:5 | 1080 × 1350 |
+| Wide 16:9 | 1920 × 1080 |
+
+## Features
+
+- Eight free, fully editable templates, plus blank designs
+- Background colors, gradients, and your own photos with dimming control
+- Text layers with offline device fonts, size, color, alignment, outline,
+  shadow, line height, and letter spacing
+- Drawn stickers and shapes: star, heart, bolt, sparkle, arrow, badge, ring,
+  bar, bubble, check, crown, and flame
+- Filters (vivid, mono, warm, cool, fade, contrast, noir red) and effects
+  (vignette, grain, glow frame, halftone)
+- Drag to move, gold corner handle to resize, top handle to rotate
+- Safe-zone guide so story interfaces never cover your headline
+- Undo and redo across fifty steps
+- Named drafts on the device, plus draft files to move designs
+- PNG and JPG export at exact dimensions, with no watermark
+- Complete in-app guide and a full user guide in GUIDE.md
+
+## Run
+
+Open `index.html` in a browser, or serve this folder with any static server.
+The app is installable where the platform supports it and works offline
+after the first load.
+
+## Android
+
+See `mobile/README.md`. The Android build uses Capacitor around the shared
+web code. A signed release needs your own signing key, which is never stored
+in this repository.
+
+## Windows
+
+See `desktop/package.json`. The Windows build uses Electron with a sandboxed
+renderer, context isolation, and no Node access for the interface.
+`npm run dist` in `desktop/` produces an installer and a portable build.
+Unsigned builds may show an operating-system warning until a code-signing
+certificate is configured by A.R.J.
+
+## Pro
+
+The free version is complete. A future Pro path (brand kit, batch export,
+priority support) and license-key activation are built into the app. No
+payment is taken inside this build, and no checkout is shown until a payment
+provider is configured by A.R.J.
+
+## Owner
+
+A.R.J — https://github.com/ARJ-CODEX
+
+## License
+
+Proprietary. See LICENSE. Copyright (c) A.R.J. All rights reserved.
