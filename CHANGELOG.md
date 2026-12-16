@@ -2,6 +2,17 @@
 
 All notable changes to ARJO Story are recorded here. By A.R.J.
 
+## Unreleased
+
+
+- Added an opt-in contributor-credit policy for verified bug reporters, with consent, privacy, and anti-spam safeguards.
+- Multi-tab safety: a design saved in another tab is adopted when this tab
+  has no unsaved edits, or kept as the automatic backup with a warning when
+  it does. Keeping both drafts at the forty-draft limit now asks before
+  removing the oldest draft. Typing a design name autosaves. The top bar
+  wraps instead of overflowing at large font sizes, menu and label text is
+  larger, and range sliders have full-size touch targets. CI checks added.
+
 ## 1.0.1
 
 - Fixed photo layers rendering offset from their frame.

@@ -341,4 +341,12 @@ test("packaging and storage-safety wiring", () => {
   assert.ok(read("guide.js").includes("Importing a draft file"), "in-app guide covers import preview");
   assert.ok(read("GUIDE.md").includes("automatic backup"), "GUIDE.md covers auto-backup");
   assert.ok(read("README.md").includes("not eligible"), "README distribution note is consistent with proprietary license");
+  for (const needle of ['"storage"', "Saved in another tab", "Keep both and remove oldest"]) {
+    assert.ok(app.includes(needle), needle);
+  }
+  const css = read("style.css");
+  assert.ok(!/font-size:1[01](\.\d+)?px/.test(css), "no tiny fonts");
+  assert.ok(css.includes('input[type="range"]{width:100%;accent-color:var(--red);height:44px}'), "44px range touch target");
+  assert.ok(fs.existsSync(path.join(root, ".github/workflows/ci.yml")), "CI workflow present");
+  assert.ok((app.match(/scheduleAutosave\(\)/g) || []).length >= 4, "name typing autosaves");
 });

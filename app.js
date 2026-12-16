@@ -554,7 +554,23 @@
           { label: "Keep both", cls: "btn-gold", fn: function () {
               var copyName = (design.name + " copy").slice(0, 80);
               var next = drafts.slice(); next.unshift(entryFor(copyName));
-              writeDrafts(next.slice(0, Core.MAX_DRAFTS), silent, onDone);
+              if (next.length > Core.MAX_DRAFTS) {
+                /* Keeping both at the cap would silently drop the oldest
+                   draft; ask first, exactly like a normal save at the cap. */
+                var oldest = drafts[drafts.length - 1];
+                showModal({
+                  title: "Draft limit reached",
+                  body: "You have " + Core.MAX_DRAFTS + " drafts. Keeping both removes the oldest draft, \u201C" + oldest.name + "\u201D. Continue?",
+                  buttons: [
+                    { label: "Cancel", cls: "btn-dark", fn: function () { if (onDone) onDone(false); } },
+                    { label: "Keep both and remove oldest", cls: "btn-red", fn: function () {
+                        writeDrafts(next.slice(0, Core.MAX_DRAFTS), silent, onDone);
+                      } }
+                  ]
+                });
+                return;
+              }
+              writeDrafts(next, silent, onDone);
             } },
           { label: "Replace draft", cls: "btn-red", fn: function () {
               var next = drafts.slice(); next[existing] = entryFor(design.name, drafts[existing].id);
@@ -889,7 +905,7 @@
     name.type = "text"; name.maxLength = 80; name.value = design.name;
     name.setAttribute("aria-label", "Design name");
     name.addEventListener("focus", beginTransient);
-    name.addEventListener("input", function () { beginTransient(); design.name = Core.safeText(name.value, 80) || "Untitled design"; dirty = true; refreshMeta(); });
+    name.addEventListener("input", function () { beginTransient(); design.name = Core.safeText(name.value, 80) || "Untitled design"; dirty = true; scheduleAutosave(); refreshMeta(); });
     name.addEventListener("change", endTransient);
     body.appendChild(name);
   }
@@ -1390,7 +1406,7 @@
   $("designName").addEventListener("input", function () {
     beginTransient();
     design.name = Core.safeText($("designName").value, 80) || "Untitled design";
-    dirty = true; refreshMeta();
+    dirty = true; scheduleAutosave(); refreshMeta();
   });
   $("designName").addEventListener("change", endTransient);
   $("panelClose").addEventListener("click", closePanel);
@@ -1468,6 +1484,32 @@
     } else handled = false;
     if (handled) { e.preventDefault(); dirty = true; endTransient(); afterChange(true); }
     else transientSnapshot = null;
+  });
+  /* Multi-tab safety: adopt a design saved by another tab when this tab has
+     no unsaved edits; if it does, keep the other tab's version as the
+     automatic backup and warn instead of silently overwriting it. */
+  window.addEventListener("storage", function (e) {
+    if (e.key === LS_CURRENT && e.newValue) {
+      var incoming = null;
+      try { incoming = Core.sanitizeDesign(JSON.parse(e.newValue)); } catch (err) { incoming = null; }
+      if (!incoming || JSON.stringify(incoming) === JSON.stringify(design)) return;
+      if (!dirty && !transientSnapshot) {
+        design = incoming;
+        restoredUnsaved = true;
+        selectedId = design.layers.length ? design.layers[design.layers.length - 1].id : null;
+        bgCache.key = "";
+        refreshMeta(); fitCanvas(); renderPanel();
+        toast("This design was updated in another tab. The latest version is shown here.");
+      } else {
+        store(LS_BACKUP, JSON.stringify({ savedAt: Date.now(),
+          reason: "Saved in another tab", design: incoming }));
+        toast("Another tab saved a different version. It was kept as the automatic backup; your edits here are unchanged.", "error");
+      }
+    } else if (e.key === LS_DRAFTS) {
+      if (panel === "drafts") renderPanel();
+    } else if (e.key === LS_LICENSE) {
+      if (panel === "pro") renderPanel(); /* re-reads the stored license */
+    }
   });
   window.addEventListener("beforeunload", function (e) {
     /* The current design autosaves, so only warn when that save failed. */
