@@ -4,6 +4,8 @@ All notable changes to ARJO Story are recorded here. By A.R.J.
 
 ## Unreleased
 
+- Added a prominent Download section near the top of the README and guide with the current development version, honest platform availability, official GitHub Releases link, install steps, checksum guidance, signing status, and changelog link.
+
 
 - Added an opt-in contributor-credit policy for verified bug reporters, with consent, privacy, and anti-spam safeguards.
 - Multi-tab safety: a design saved in another tab is adopted when this tab
