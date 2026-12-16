@@ -43,3 +43,19 @@ apps. By A.R.J.
 - Icons must be checked at 32 px and under circle, squircle, and
   rounded-square masks before release. Meaningful artwork belongs inside the
   safe zone with deliberate padding.
+
+## Verification pass (1.0.1)
+
+- A cover-fit helper that assumes a top-left origin breaks inside a
+  center-translated layer: only one quadrant of the photo was visible.
+  Pass the origin explicitly and pixel-test photo layers.
+- "Save first, then discard" must check the save result. Proceeding after
+  a quota failure destroys the only copy.
+- A permissive sanitizer is not import validation: `{}` sanitized into an
+  empty design. Imports need a strict shape check plus a preview.
+- Same-name draft saves and list caps must ask, never silently overwrite
+  or drop the oldest entry.
+- Corrupt stored JSON must be preserved under a backup key before any
+  later save overwrites it.
+- Snapshot undo needs a byte budget, not only a step count, when designs
+  embed photos.

@@ -2,6 +2,24 @@
 
 All notable changes to ARJO Story are recorded here. By A.R.J.
 
+## 1.0.1
+
+- Fixed photo layers rendering offset from their frame.
+- Storage failures are now visible in the status line, throttled, and a
+  failed "save draft first" no longer discards the current design.
+- Replacing a design keeps an automatic backup in Drafts with restore;
+  draft overwrite and the forty-draft limit ask first; deleting a draft
+  or layer offers Undo.
+- Draft import strictly validates files and shows a preview before
+  replacing anything; unreadable saved data is preserved, not deleted.
+- Export and sharing preload photos and stop instead of producing an
+  incomplete image; photo import honors orientation and keeps PNG
+  transparency when practical.
+- Long words wrap inside text layers; the safe-zone label is never
+  clipped; undo history is memory-budgeted for photo-heavy designs.
+- Service worker cache updated with an offline navigation fallback;
+  Android and Windows packaging include the service worker.
+
 ## 1.0.0
 
 - Story, square, portrait, and wide formats with exact-size export.

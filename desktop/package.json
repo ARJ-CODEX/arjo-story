@@ -1,6 +1,6 @@
 {
   "name": "arjo-story-desktop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "ARJO Story for Windows by A.R.J.",
   "author": "A.R.J",
   "homepage": "https://github.com/ARJ-CODEX/arjo-story",
@@ -33,6 +33,7 @@
       "../core.js",
       "../guide.js",
       "../app.js",
+      "../sw.js",
       "../manifest.webmanifest",
       "../icon.svg",
       "../icon-192.png",

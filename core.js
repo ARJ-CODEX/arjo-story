@@ -8,13 +8,13 @@
     wide: { id: "wide", label: "Wide 16:9", ratio: "16:9", width: 1920, height: 1080 }
   };
   var FONTS = [
-    { id: "sans", label: "Bold Sans", stack: "Arial, Helvetica, sans-serif" },
-    { id: "display", label: "Display Heavy", stack: "'Arial Black', Arial, sans-serif" },
+    { id: "sans", label: "Bold Sans", stack: "Arial, Roboto, Helvetica, sans-serif" },
+    { id: "display", label: "Display Heavy", stack: "'Arial Black', 'Roboto Black', Arial, Roboto, sans-serif" },
     { id: "serif", label: "Elegant Serif", stack: "Georgia, 'Times New Roman', serif" },
-    { id: "condensed", label: "Condensed", stack: "'Arial Narrow', Arial, sans-serif" },
-    { id: "rounded", label: "Rounded Friendly", stack: "Verdana, Geneva, sans-serif" },
+    { id: "condensed", label: "Condensed", stack: "'Arial Narrow', 'Roboto Condensed', Arial, Roboto, sans-serif" },
+    { id: "rounded", label: "Rounded Friendly", stack: "Verdana, 'Segoe UI', Roboto, Geneva, sans-serif" },
     { id: "mono", label: "Typewriter Mono", stack: "'Courier New', Courier, monospace" },
-    { id: "script", label: "Hand Script", stack: "'Segoe Script', 'Brush Script MT', cursive" },
+    { id: "script", label: "Hand Script", stack: "'Segoe Script', 'Brush Script MT', 'Comic Sans MS', cursive" },
     { id: "classic", label: "Classic Book", stack: "'Palatino Linotype', Palatino, Georgia, serif" }
   ];
   var FILTERS = ["none", "vivid", "mono", "warm", "cool", "fade", "contrast", "noir-red"];
@@ -150,6 +150,29 @@
     };
   }
   function clone(design) { return JSON.parse(JSON.stringify(design)); }
+  /* Strict validation for imported draft files. sanitizeDesign alone accepts
+     almost any object (even {}), which would silently replace the current
+     design with an empty one. An import must look like a real ARJO Story
+     design: a known format, a background object, and a layers array. */
+  function validateImport(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    var inner = (raw.design && typeof raw.design === "object" && !Array.isArray(raw.design)) ? raw.design : raw;
+    if (!Array.isArray(inner.layers)) return null;
+    if (!inner.background || typeof inner.background !== "object" || Array.isArray(inner.background)) return null;
+    if (inner.format !== undefined && !FORMATS[inner.format]) return null;
+    if (inner.version !== undefined && inner.version !== 1) return null;
+    var design = sanitizeDesign(inner);
+    if (!design) return null;
+    var warnings = [];
+    var dropped = inner.layers.length - design.layers.length;
+    if (inner.layers.length > MAX_LAYERS) warnings.push("Only the first " + MAX_LAYERS + " layers were kept.");
+    else if (dropped > 0) warnings.push(dropped + " invalid layer" + (dropped === 1 ? " was" : "s were") + " removed.");
+    if (inner.background.kind === "photo" && design.background.kind !== "photo")
+      warnings.push("The background photo was invalid and was replaced with a gradient.");
+    var photos = design.layers.filter(function (l) { return l.type === "photo"; }).length +
+      (design.background.kind === "photo" ? 1 : 0);
+    return { design: design, warnings: warnings, photos: photos };
+  }
 
   var TEMPLATES = [
     { id: "bold-launch", name: "Bold Launch", format: "story", make: function () { return { background: { kind: "gradient", gradient: "crimson-night", color: "#d90429", dim: 0.2 }, filter: "none", effect: "vignette", layers: [shapeLayer("badge", { x: 0.5, y: 0.2, size: 210, color: "#d90429" }), textLayer("NEW", { y: 0.2, size: 64, color: "#f5d66e" }), textLayer("SOMETHING\nBIG IS HERE", { y: 0.45, size: 104 }), textLayer("Save the date and stay tuned", { y: 0.62, size: 42, font: "sans", bold: false })] }; } },
@@ -169,16 +192,58 @@
     return sanitizeDesign({ version: 1, name: t.name, format: currentFormat && FORMATS[currentFormat] ? currentFormat : t.format, background: made.background, filter: made.filter, effect: made.effect, layers: made.layers });
   }
 
+  function estimateBytes(state) {
+    /* Approximate serialized size without stringifying embedded photos. */
+    if (!state || typeof state !== "object") return 0;
+    var total = 1024 + (typeof state.name === "string" ? state.name.length : 0);
+    if (state.background && typeof state.background.image === "string") total += state.background.image.length;
+    if (Array.isArray(state.layers)) {
+      total += state.layers.length * 512;
+      state.layers.forEach(function (l) {
+        if (!l) return;
+        if (typeof l.image === "string") total += l.image.length;
+        if (typeof l.text === "string") total += l.text.length;
+      });
+    }
+    return total;
+  }
   function createHistory(limit) {
     var past = [], future = [], max = limit || 50;
+    /* Photo-heavy designs are large; cap total snapshot memory as well as
+       count so undo history cannot exhaust device memory. Snapshot sizes are
+       measured once when pushed, never re-measured for the whole stack. */
+    var byteBudget = 24 * 1024 * 1024;
+    var pastBytes = 0;
+    function pushPast(state) {
+      var copy = clone(state);
+      var bytes = estimateBytes(copy);
+      past.push({ state: copy, bytes: bytes });
+      pastBytes += bytes;
+      while (past.length > 1 && (past.length > max || pastBytes > byteBudget)) {
+        pastBytes -= past.shift().bytes;
+      }
+      if (past.length > max) {
+        var removed = past.splice(0, past.length - max);
+        removed.forEach(function (e) { pastBytes -= e.bytes; });
+      }
+    }
     return {
-      push: function (state) { past.push(clone(state)); if (past.length > max) past.shift(); future = []; },
-      undo: function (current) { if (!past.length) return null; future.push(clone(current)); return past.pop(); },
-      redo: function (current) { if (!future.length) return null; past.push(clone(current)); return future.pop(); },
+      push: function (state) { pushPast(state); future = []; },
+      undo: function (current) {
+        if (!past.length) return null;
+        future.push(clone(current));
+        var entry = past.pop(); pastBytes -= entry.bytes;
+        return entry.state;
+      },
+      redo: function (current) {
+        if (!future.length) return null;
+        pushPast(current);
+        return future.pop();
+      },
       canUndo: function () { return past.length > 0; },
       canRedo: function () { return future.length > 0; },
-      clear: function () { past = []; future = []; },
-      sizes: function () { return { past: past.length, future: future.length }; }
+      clear: function () { past = []; future = []; pastBytes = 0; },
+      sizes: function () { return { past: past.length, future: future.length, pastBytes: pastBytes }; }
     };
   }
   function sanitizeDraftList(raw) {
@@ -240,6 +305,7 @@
     fontStack: fontStack, textLayer: textLayer, shapeLayer: shapeLayer, photoLayer: photoLayer,
     sanitizeLayer: sanitizeLayer, sanitizeDesign: sanitizeDesign, sanitizeDraftList: sanitizeDraftList,
     blankDesign: blankDesign, applyTemplate: applyTemplate, clone: clone, createHistory: createHistory,
+    validateImport: validateImport, estimateBytes: estimateBytes,
     exportFileName: exportFileName, filterCss: filterCss, safeZone: safeZone,
     validateLicenseKey: validateLicenseKey, licenseChecksum: licenseChecksum
   };

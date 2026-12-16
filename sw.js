@@ -1,5 +1,5 @@
 /* ARJO Story service worker. Copyright (c) A.R.J. All rights reserved. */
-const CACHE = "arjo-story-v1";
+const CACHE = "arjo-story-v2";
 const ASSETS = ["./", "index.html", "style.css", "core.js", "guide.js", "app.js",
   "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
   "icon-maskable-512.png", "apple-touch-icon.png", "favicon.ico"];
@@ -27,7 +27,9 @@ self.addEventListener("fetch", (event) => {
           caches.open(CACHE).then((cache) => cache.put(event.request, copy)).catch(() => {});
         }
         return response;
-      }).catch(() => cached);
+      }).catch(() => cached || (event.request.mode === "navigate"
+        ? caches.match("index.html")
+        : new Response("", { status: 504, statusText: "Offline" })));
       return cached || network;
     })
   );

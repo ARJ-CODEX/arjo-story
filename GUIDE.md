@@ -89,13 +89,21 @@ grain, glow frame, and halftone. Both apply instantly and are free.
 Undo and redo cover the last fifty steps. One drag or slider gesture counts
 as one step.
 
-- Save draft keeps a named design on this device. Saving again with the same
-  name updates that draft.
+- Save draft keeps a named design on this device. Saving with a name that
+  already exists asks first: replace that draft, keep both, or cancel.
+  At the forty-draft limit, saving asks before removing the oldest draft.
 - Your current design is also kept automatically, so closing the app does
-  not lose work.
-- Draft file downloads a design as a file. Import draft file opens it on
-  another device. Imported files are validated before use.
-- Deleting a draft asks for confirmation. Exported images are not affected.
+  not lose work. If storage is full, the status line says "Not saved"
+  instead of failing silently.
+- Replacing the current design (template, blank, opening a draft, or
+  importing) keeps an automatic backup in Drafts. Restore backup brings
+  the previous design back.
+- Draft file downloads a design as a file. Import draft file shows a
+  preview (name, format, exact size, layer count, and any repairs)
+  before anything is replaced. Files that are not real ARJO Story
+  drafts are rejected.
+- Deleting a draft asks for confirmation and then offers Undo.
+  Deleting a layer also offers Undo. Exported images are not affected.
 
 ## Export and sharing
 
@@ -147,8 +155,11 @@ Owner: A.R.J — https://github.com/ARJ-CODEX
   outline or shadow to the text.
 - Export does not download: allow downloads for the app or browser, then
   try PNG.
-- Storage is full: delete old drafts or export designs and remove drafts
-  with large photos.
+- Storage is full: the status line says "Not saved". Export the design
+  or a draft file first, then delete old drafts or drafts with large
+  photos. A save that fails never discards your current design.
+- Saved data could not be read: the app keeps a backup copy of the
+  unreadable data on the device and tells you, instead of deleting it.
 - Canvas feels small: close the tool panel, rotate the device, or choose a
   wider format.
 - A draft file will not import: it must be a draft file exported from

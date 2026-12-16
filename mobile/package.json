@@ -1,6 +1,6 @@
 {
   "name": "arjo-story-mobile",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "ARJO Story for Android by A.R.J.",
   "author": "A.R.J",
   "homepage": "https://github.com/ARJ-CODEX/arjo-story",
@@ -13,7 +13,8 @@
   "scripts": {
     "stage": "node scripts/stage-web.mjs",
     "sync": "npm run stage && cap sync android",
-    "open": "cap open android"
+    "open": "cap open android",
+    "add:android": "cap add android"
   },
   "dependencies": {
     "@capacitor/android": "^6.0.0",

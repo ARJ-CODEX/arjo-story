@@ -29,7 +29,9 @@ Photos and designs stay on your device.
 - Drag to move, gold corner handle to resize, top handle to rotate
 - Safe-zone guide so story interfaces never cover your headline
 - Undo and redo across fifty steps
-- Named drafts on the device, plus draft files to move designs
+- Named drafts on the device with overwrite confirmation, an automatic
+  backup when a design is replaced, delete undo, and draft files with an
+  import preview to move designs safely
 - PNG and JPG export at exact dimensions, with no watermark
 - Complete in-app guide and a full user guide in GUIDE.md
 
@@ -59,6 +61,13 @@ The free version is complete. A future Pro path (brand kit, batch export,
 priority support) and license-key activation are built into the app. No
 payment is taken inside this build, and no checkout is shown until a payment
 provider is configured by A.R.J.
+
+## Distribution note
+
+ARJO Story is proprietary software by A.R.J (see LICENSE). It is not
+published under a free or open-source license, so it is not eligible for
+app stores that require one. Android and Windows builds are provided by
+A.R.J as described above.
 
 ## Owner
 

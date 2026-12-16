@@ -5,8 +5,15 @@
   var $ = function (id) { return document.getElementById(id); };
   var canvas = $("canvas"), ctx = canvas.getContext("2d");
   var LS_CURRENT = "arjo-story-current-v1", LS_DRAFTS = "arjo-story-drafts-v1", LS_LICENSE = "arjo-story-license-v1";
+  var LS_BACKUP = "arjo-story-backup-v1";
+  var LS_CURRENT_CORRUPT = "arjo-story-current-corrupt-v1", LS_DRAFTS_CORRUPT = "arjo-story-drafts-corrupt-v1";
 
-  var design = loadCurrent() || Core.blankDesign("story");
+  var restoredDesign = loadCurrent();
+  var design = restoredDesign || Core.blankDesign("story");
+  /* A restored autosave is not yet a named draft: replacing it must keep an
+     automatic backup even though it has no unsaved edits this session. */
+  var restoredUnsaved = !!restoredDesign;
+  var autosaveOk = true, lastQuotaToast = 0, corruptNotice = null;
   var selectedId = design.layers.length ? design.layers[design.layers.length - 1].id : null;
   var history = Core.createHistory(50);
   var dirty = false, panel = "templates", panelOpen = true, showSafe = true;
@@ -15,20 +22,74 @@
   var imageCache = new Map();
   var bgCache = { key: "", canvas: null };
 
+  function preserveCorrupt(key, raw) {
+    /* Never silently destroy unreadable saved data: keep the raw copy under a
+       separate key so a later save cannot overwrite the only copy. */
+    try { if (!localStorage.getItem(key)) localStorage.setItem(key, raw); } catch (e) { /* storage already failing */ }
+    corruptNotice = "Some saved data could not be read. A backup copy was kept on this device; your current design is safe.";
+  }
   function loadCurrent() {
+    var raw = null;
     try {
-      var raw = localStorage.getItem(LS_CURRENT);
+      raw = localStorage.getItem(LS_CURRENT);
       if (!raw) return null;
-      return Core.sanitizeDesign(JSON.parse(raw));
-    } catch (e) { return null; }
+      var parsed = JSON.parse(raw);
+      var clean = Core.sanitizeDesign(parsed);
+      if (!clean || !parsed || typeof parsed !== "object" || !Array.isArray(parsed.layers)) {
+        preserveCorrupt(LS_CURRENT_CORRUPT, raw);
+        return null;
+      }
+      return clean;
+    } catch (e) {
+      if (raw) preserveCorrupt(LS_CURRENT_CORRUPT, raw);
+      return null;
+    }
   }
   function loadDrafts() {
-    try { return Core.sanitizeDraftList(JSON.parse(localStorage.getItem(LS_DRAFTS) || "[]")); }
-    catch (e) { return []; }
+    var raw = null;
+    try {
+      raw = localStorage.getItem(LS_DRAFTS);
+      if (!raw) return [];
+      var parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) { preserveCorrupt(LS_DRAFTS_CORRUPT, raw); return []; }
+      var clean = Core.sanitizeDraftList(parsed);
+      if (clean.length !== parsed.length) preserveCorrupt(LS_DRAFTS_CORRUPT, raw);
+      return clean;
+    } catch (e) {
+      if (raw) preserveCorrupt(LS_DRAFTS_CORRUPT, raw);
+      return [];
+    }
   }
   function store(key, value) {
-    try { localStorage.setItem(key, value); return true; }
-    catch (e) { toast("Storage is full. Export this design or delete old drafts.", "error"); return false; }
+    try {
+      localStorage.setItem(key, value);
+      if (key === LS_CURRENT) autosaveOk = true;
+      return true;
+    } catch (e) {
+      if (key === LS_CURRENT) autosaveOk = false;
+      /* Throttle: autosave can fail on many edits in a row. The status line
+         keeps showing the failure between toasts, so it is never silent. */
+      var now = Date.now();
+      if (now - lastQuotaToast > 10000) {
+        lastQuotaToast = now;
+        toast("Storage is full, so this could not be saved. Export this design or delete old drafts.", "error");
+      }
+      refreshMeta();
+      return false;
+    }
+  }
+  function loadBackup() {
+    try {
+      var parsed = JSON.parse(localStorage.getItem(LS_BACKUP) || "null");
+      if (!parsed || typeof parsed !== "object") return null;
+      var clean = Core.sanitizeDesign(parsed.design);
+      if (!clean) return null;
+      return { savedAt: Number(parsed.savedAt) || 0, reason: Core.safeText(parsed.reason, 80), design: clean };
+    } catch (e) { return null; }
+  }
+  function backupCurrent(reason) {
+    if (!dirty && !restoredUnsaved) return true;
+    return store(LS_BACKUP, JSON.stringify({ savedAt: Date.now(), reason: reason || "Replaced design", design: Core.clone(design) }));
   }
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -37,11 +98,20 @@
     return n;
   }
   var reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  function toast(msg, kind) {
-    var t = $("toast"); t.textContent = msg;
-    t.className = kind === "error" ? "show error" : "show";
+  function toast(msg, kind, actionLabel, actionFn) {
+    var t = $("toast"); t.textContent = "";
+    t.appendChild(document.createTextNode(msg));
+    if (actionLabel && actionFn) {
+      var btn = el("button", "toast-action", actionLabel); btn.type = "button";
+      btn.addEventListener("click", function () {
+        t.classList.remove("show", "error", "has-action");
+        actionFn();
+      });
+      t.appendChild(btn);
+    }
+    t.className = (kind === "error" ? "show error" : "show") + (actionLabel ? " has-action" : "");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { t.classList.remove("show", "error"); }, 3200);
+    toastTimer = setTimeout(function () { t.classList.remove("show", "error", "has-action"); }, actionLabel ? 7000 : 3200);
   }
   function fmt() { return Core.FORMATS[design.format]; }
   function selected() {
@@ -62,10 +132,10 @@
     if (imageCache.size > 24) imageCache.delete(imageCache.keys().next().value);
     return null;
   }
-  function drawCover(c, img, w, h) {
+  function drawCover(c, img, w, h, originX, originY) {
     var scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
     var dw = img.naturalWidth * scale, dh = img.naturalHeight * scale;
-    c.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+    c.drawImage(img, (originX || 0) + (w - dw) / 2, (originY || 0) + (h - dh) / 2, dw, dh);
   }
 
   /* ---------- shapes (drawn, no external assets) ---------- */
@@ -142,6 +212,15 @@
       if (!para) { lines.push(""); return; }
       var words = para.split(/\s+/), line = "";
       words.forEach(function (word) {
+        /* Break a single word wider than the layer instead of letting it
+           overflow the canvas edge. */
+        while (word.length > 1 && c.measureText(word).width > maxWidth) {
+          var cut = word.length - 1;
+          while (cut > 1 && c.measureText(word.slice(0, cut)).width > maxWidth) cut--;
+          if (line) { lines.push(line); line = ""; }
+          lines.push(word.slice(0, cut));
+          word = word.slice(cut);
+        }
         var test = line ? line + " " + word : word;
         if (c.measureText(test).width > maxWidth && line) { lines.push(line); line = word; }
         else line = test;
@@ -273,7 +352,7 @@
         if (c.roundRect) c.roundRect(-pb.w / 2, -pb.h / 2, pb.w, pb.h, Math.min(layer.radius, pb.w / 2, pb.h / 2));
         else c.rect(-pb.w / 2, -pb.h / 2, pb.w, pb.h);
         c.clip();
-        if (img) { c.filter = Core.filterCss(design.filter); drawCover(c, img, pb.w, pb.h); c.filter = "none"; }
+        if (img) { c.filter = Core.filterCss(design.filter); drawCover(c, img, pb.w, pb.h, -pb.w / 2, -pb.h / 2); c.filter = "none"; }
         else { c.fillStyle = "#1a1a22"; c.fillRect(-pb.w / 2, -pb.h / 2, pb.w, pb.h); }
       }
       c.restore();
@@ -285,9 +364,11 @@
       c.strokeRect(zone.side * f.width, zone.top * f.height, f.width * (1 - zone.side * 2), f.height * (1 - zone.top - zone.bottom));
       c.setLineDash([]);
       c.fillStyle = "rgba(11,11,15,0.78)";
-      if (c.roundRect) { c.beginPath(); c.roundRect(zone.side * f.width, zone.top * f.height - 58, 250, 50, 14); c.fill(); }
+      var labelY = Math.max(8, zone.top * f.height - 58);
+      if (c.roundRect) { c.beginPath(); c.roundRect(zone.side * f.width, labelY, 250, 50, 14); c.fill(); }
+      else c.fillRect(zone.side * f.width, labelY, 250, 50);
       c.fillStyle = "#f5d66e"; c.font = "700 32px Arial, sans-serif"; c.textAlign = "left"; c.textBaseline = "middle";
-      c.fillText("SAFE ZONE", zone.side * f.width + 22, zone.top * f.height - 32);
+      c.fillText("SAFE ZONE", zone.side * f.width + 22, labelY + 26);
       c.restore();
     }
     var sel = withSelection ? selected() : null;
@@ -337,14 +418,26 @@
   function refreshMeta() {
     var f = fmt();
     $("formatMeta").textContent = f.label + " · " + f.width + " × " + f.height + " px";
-    $("dirtyMeta").textContent = dirty ? "● Unsaved changes" : "Saved on this device";
+    $("dirtyMeta").textContent = !autosaveOk ? "⚠ Not saved — storage full"
+      : dirty ? "● Unsaved changes" : "Saved on this device";
     $("undoBtn").disabled = !history.canUndo();
     $("redoBtn").disabled = !history.canRedo();
     if (document.activeElement !== $("designName")) $("designName").value = design.name;
   }
+  var autosaveTimer = null;
+  function scheduleAutosave() {
+    /* Typing and slider gestures are transient for undo, but the work must
+       still reach storage promptly if the app is closed mid-edit. */
+    clearTimeout(autosaveTimer);
+    autosaveTimer = setTimeout(function () {
+      autosaveTimer = null;
+      store(LS_CURRENT, JSON.stringify(Core.sanitizeDesign(design) || design));
+      refreshMeta();
+    }, 600);
+  }
   function afterChange(markDirty) {
     if (markDirty !== false) dirty = true;
-    if (transientSnapshot) { refreshMeta(); draw(); return; }
+    if (transientSnapshot) { scheduleAutosave(); refreshMeta(); draw(); return; }
     design = Core.sanitizeDesign(design) || Core.blankDesign("story");
     if (selectedId && !selected()) selectedId = design.layers.length ? design.layers[design.layers.length - 1].id : null;
     store(LS_CURRENT, JSON.stringify(design));
@@ -368,15 +461,31 @@
     }
     transientSnapshot = null;
   }
-  function replaceDesign(next, message) {
+  function replaceDesign(next, message, skipBackup) {
+    var cleanNext = Core.sanitizeDesign(next) || Core.blankDesign("story");
+    if (!skipBackup && (dirty || restoredUnsaved) &&
+        JSON.stringify(design) !== JSON.stringify(cleanNext) && !backupCurrent("Before: " + (message || "design replaced"))) {
+      /* Backup failed (storage full): do not destroy the only copy silently. */
+      showModal({
+        title: "Could not back up current design",
+        body: "Storage is full, so the current design could not be kept as an automatic backup. Export it or delete old drafts first, or continue and replace it anyway.",
+        buttons: [
+          { label: "Keep editing", cls: "btn-dark", fn: null },
+          { label: "Replace anyway", cls: "btn-red", fn: function () { replaceDesign(cleanNext, message, true); } }
+        ]
+      });
+      return false;
+    }
     history.push(design);
-    design = Core.sanitizeDesign(next) || Core.blankDesign("story");
+    design = cleanNext;
+    restoredUnsaved = false;
     selectedId = design.layers.length ? design.layers[design.layers.length - 1].id : null;
     dirty = true; bgCache.key = "";
     store(LS_CURRENT, JSON.stringify(design));
     refreshMeta(); fitCanvas(); renderPanel();
     if (!reducedMotion) { canvas.classList.remove("pop"); void canvas.offsetWidth; canvas.classList.add("pop"); }
     if (message) toast(message);
+    return true;
   }
   function confirmDiscard(actionLabel, onConfirm) {
     if (!dirty) { onConfirm(); return; }
@@ -385,7 +494,9 @@
       body: "This design has unsaved changes. Save it as a draft first, or discard it to " + actionLabel + ".",
       buttons: [
         { label: "Keep editing", cls: "btn-dark", fn: null },
-        { label: "Save draft first", cls: "btn-gold", fn: function () { saveDraft(true); onConfirm(); } },
+        { label: "Save draft first", cls: "btn-gold", fn: function () {
+            saveDraft(true, function (saved) { if (saved) onConfirm(); });
+          } },
         { label: "Discard", cls: "btn-red", fn: onConfirm }
       ]
     });
@@ -398,7 +509,7 @@
     modal.setAttribute("role", "dialog"); modal.setAttribute("aria-modal", "true");
     modal.setAttribute("aria-label", opts.title);
     modal.appendChild(el("h2", null, opts.title));
-    modal.appendChild(el("p", null, opts.body));
+    modal.appendChild(el("p", "modal-body", opts.body));
     var row = el("div", "row");
     row.style.flexWrap = "wrap";
     opts.buttons.forEach(function (b) {
@@ -416,18 +527,62 @@
   function modalOpen() { return $("modalRoot").children.length > 0; }
 
   /* ---------- drafts ---------- */
-  function saveDraft(silent) {
+  function writeDrafts(drafts, silent, onDone) {
+    if (store(LS_DRAFTS, JSON.stringify(drafts))) {
+      dirty = false; restoredUnsaved = false; refreshMeta();
+      if (!silent) toast("Draft saved: " + design.name);
+      if (panel === "drafts") renderPanel();
+      if (onDone) onDone(true);
+      return true;
+    }
+    if (onDone) onDone(false);
+    return false;
+  }
+  function saveDraft(silent, onDone) {
     var drafts = loadDrafts();
     var existing = -1;
     drafts.forEach(function (d, i) { if (d.name === design.name) existing = i; });
-    var entry = { id: existing >= 0 ? drafts[existing].id : Core.uid("draft"), name: design.name, updatedAt: Date.now(), design: Core.clone(design) };
-    if (existing >= 0) drafts[existing] = entry; else drafts.unshift(entry);
-    drafts = drafts.slice(0, Core.MAX_DRAFTS);
-    if (store(LS_DRAFTS, JSON.stringify(drafts))) {
-      dirty = false; refreshMeta();
-      if (!silent) toast("Draft saved: " + design.name);
-      if (panel === "drafts") renderPanel();
+    function entryFor(name, id) {
+      return { id: id || Core.uid("draft"), name: name, updatedAt: Date.now(), design: Core.clone(design) };
     }
+    if (existing >= 0 && JSON.stringify(drafts[existing].design) !== JSON.stringify(design)) {
+      showModal({
+        title: "Replace saved draft?",
+        body: "A draft named \u201C" + design.name + "\u201D already exists on this device. Replace it, keep both, or cancel?",
+        buttons: [
+          { label: "Cancel", cls: "btn-dark", fn: function () { if (onDone) onDone(false); } },
+          { label: "Keep both", cls: "btn-gold", fn: function () {
+              var copyName = (design.name + " copy").slice(0, 80);
+              var next = drafts.slice(); next.unshift(entryFor(copyName));
+              writeDrafts(next.slice(0, Core.MAX_DRAFTS), silent, onDone);
+            } },
+          { label: "Replace draft", cls: "btn-red", fn: function () {
+              var next = drafts.slice(); next[existing] = entryFor(design.name, drafts[existing].id);
+              writeDrafts(next, silent, onDone);
+            } }
+        ]
+      });
+      return;
+    }
+    if (existing < 0 && drafts.length >= Core.MAX_DRAFTS) {
+      var oldest = drafts[drafts.length - 1];
+      showModal({
+        title: "Draft limit reached",
+        body: "You have " + Core.MAX_DRAFTS + " drafts. Saving this one removes the oldest draft, \u201C" + oldest.name + "\u201D. Continue?",
+        buttons: [
+          { label: "Cancel", cls: "btn-dark", fn: function () { if (onDone) onDone(false); } },
+          { label: "Save and remove oldest", cls: "btn-red", fn: function () {
+              var next = drafts.slice(); next.unshift(entryFor(design.name));
+              writeDrafts(next.slice(0, Core.MAX_DRAFTS), silent, onDone);
+            } }
+        ]
+      });
+      return;
+    }
+    var next2 = drafts.slice();
+    if (existing >= 0) next2[existing] = entryFor(design.name, drafts[existing].id);
+    else next2.unshift(entryFor(design.name));
+    writeDrafts(next2, silent, onDone);
   }
   function downloadBlob(blob, filename) {
     var url = URL.createObjectURL(blob);
@@ -437,31 +592,57 @@
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
   }
-  function exportImage() {
-    var f = fmt();
-    var out = document.createElement("canvas");
-    out.width = f.width; out.height = f.height;
-    var c = out.getContext("2d");
-    if (exportFormat === "jpg") { c.fillStyle = "#0b0b0f"; c.fillRect(0, 0, f.width, f.height); }
-    drawDesign(c, f.width, f.height, false);
-    out.toBlob(function (blob) {
-      if (!blob) { toast("Export failed in this browser. Try PNG instead.", "error"); return; }
-      downloadBlob(blob, Core.exportFileName(design, exportFormat));
-      toast("Exported " + f.width + " × " + f.height + " " + exportFormat.toUpperCase() + " with no watermark.");
-    }, exportFormat === "jpg" ? "image/jpeg" : "image/png", jpgQuality);
+  function preloadDesignImages() {
+    var srcs = [];
+    if (design.background.kind === "photo" && design.background.image) srcs.push(design.background.image);
+    design.layers.forEach(function (l) { if (l.type === "photo" && l.image) srcs.push(l.image); });
+    return Promise.all(srcs.map(function (src) {
+      return new Promise(function (resolve, reject) {
+        var cached = imageCache.get(src);
+        if (cached && cached.complete && cached.naturalWidth) { resolve(); return; }
+        var img = cached || new Image();
+        var timer = setTimeout(function () { reject(new Error("timeout")); }, 8000);
+        img.onload = function () { clearTimeout(timer); bgCache.key = ""; resolve(); };
+        img.onerror = function () { clearTimeout(timer); imageCache.delete(src); reject(new Error("load")); };
+        if (!cached) { img.src = src; imageCache.set(src, img); }
+      });
+    }));
   }
-  function shareImage() {
+  function renderExportCanvas() {
     var f = fmt();
     var out = document.createElement("canvas");
     out.width = f.width; out.height = f.height;
     drawDesign(out.getContext("2d"), f.width, f.height, false);
-    out.toBlob(function (blob) {
-      if (!blob) { toast("Sharing is not available here. Use Export instead."); return; }
-      var file = new File([blob], Core.exportFileName(design, "png"), { type: "image/png" });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        navigator.share({ files: [file], title: design.name }).catch(function () { /* user cancelled */ });
-      } else toast("Sharing is not available here. Use Export instead.");
-    }, "image/png");
+    return out;
+  }
+  function exportImage() {
+    var f = fmt();
+    preloadDesignImages().then(function () {
+      var out = renderExportCanvas();
+      out.toBlob(function (blob) {
+        if (!blob) { toast("Export failed in this browser. Try PNG instead.", "error"); return; }
+        downloadBlob(blob, Core.exportFileName(design, exportFormat));
+        toast("Exported " + f.width + " × " + f.height + " " + exportFormat.toUpperCase() + " with no watermark.");
+      }, exportFormat === "jpg" ? "image/jpeg" : "image/png", jpgQuality);
+    }).catch(function () {
+      toast("A photo in this design could not be loaded, so export was stopped instead of producing an incomplete image.", "error");
+    });
+  }
+  function shareImage() {
+    preloadDesignImages().then(function () {
+      var out = renderExportCanvas();
+      out.toBlob(function (blob) {
+        if (!blob) { toast("Sharing is not available here. Use Export instead."); return; }
+        var file;
+        try { file = new File([blob], Core.exportFileName(design, "png"), { type: "image/png" }); }
+        catch (e) { toast("Sharing is not available here. Use Export instead."); return; }
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          navigator.share({ files: [file], title: design.name }).catch(function () { /* user cancelled */ });
+        } else toast("Sharing is not available here. Use Export instead.");
+      }, "image/png");
+    }).catch(function () {
+      toast("A photo in this design could not be loaded, so sharing was stopped.", "error");
+    });
   }
 
   /* ---------- photo import ---------- */
@@ -469,18 +650,26 @@
     if (!file) return;
     if (!/^image\/(png|jpeg|webp)$/.test(file.type)) { toast("Use a PNG, JPG, or WebP photo."); return; }
     if (file.size > 15 * 1024 * 1024) { toast("That photo is over 15 MB. Choose a smaller file."); return; }
-    var url = URL.createObjectURL(file);
-    objectUrls.push(url);
-    var img = new Image();
-    img.onload = function () {
-      URL.revokeObjectURL(url);
+    function finishImport(source, srcW, srcH) {
+      if (!srcW || !srcH) { toast("That photo could not be read. Try another file.", "error"); return; }
       var maxSide = 1440;
-      var scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+      var scale = Math.min(1, maxSide / Math.max(srcW, srcH));
       var c = document.createElement("canvas");
-      c.width = Math.max(1, Math.round(img.naturalWidth * scale));
-      c.height = Math.max(1, Math.round(img.naturalHeight * scale));
-      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-      var dataUrl = c.toDataURL("image/jpeg", 0.88);
+      c.width = Math.max(1, Math.round(srcW * scale));
+      c.height = Math.max(1, Math.round(srcH * scale));
+      c.getContext("2d").drawImage(source, 0, 0, c.width, c.height);
+      if (source.close) source.close();
+      /* Keep PNG transparency when it stays reasonably small; otherwise JPEG. */
+      var dataUrl = null;
+      if (file.type === "image/png") {
+        var pngUrl = c.toDataURL("image/png");
+        if (pngUrl.length <= 1500000) dataUrl = pngUrl;
+      }
+      if (!dataUrl) dataUrl = c.toDataURL("image/jpeg", 0.88);
+      if (dataUrl.length > 5500000) {
+        dataUrl = c.toDataURL("image/jpeg", 0.72);
+      }
+      if (!Core.safeImage(dataUrl)) { toast("That photo is too large to store. Choose a smaller photo.", "error"); return; }
       var aspect = c.width / c.height;
       if (photoMode === "background") {
         commit(function () {
@@ -495,9 +684,36 @@
         toast("Photo layer added. Drag it into place.");
       }
       renderPanel();
-    };
-    img.onerror = function () { URL.revokeObjectURL(url); toast("That photo could not be read. Try another file.", "error"); };
-    img.src = url;
+      if (Core.estimateBytes(design) > 3500000) {
+        toast("This design is large. Export a draft file as a backup, and delete old drafts if saving fails.", "error");
+      }
+    }
+    /* Decode honoring photo orientation where supported, then downscale to
+       a 1440 px maximum side before storing. Fall back to a plain image. */
+    if (window.createImageBitmap) {
+      var bitmapPromise;
+      try {
+        bitmapPromise = createImageBitmap(file, { imageOrientation: "from-image" });
+      } catch (e) { bitmapPromise = null; }
+      if (bitmapPromise && bitmapPromise.then) {
+        bitmapPromise.then(function (bitmap) {
+          finishImport(bitmap, bitmap.width, bitmap.height);
+        }).catch(function () { loadViaImage(); });
+        return;
+      }
+    }
+    loadViaImage();
+    function loadViaImage() {
+      var url = URL.createObjectURL(file);
+      objectUrls.push(url);
+      var img = new Image();
+      img.onload = function () {
+        URL.revokeObjectURL(url);
+        finishImport(img, img.naturalWidth, img.naturalHeight);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); toast("That photo could not be read. Try another file.", "error"); };
+      img.src = url;
+    }
   }
   /* ---------- panel building helpers ---------- */
   function heading(text) { return el("h3", null, text); }
@@ -567,7 +783,7 @@
   var MENU = [
     { id: "templates", label: "Templates", glyph: "▦" },
     { id: "format", label: "Format", glyph: "▭" },
-    { id: "background", label: "Backgr.", glyph: "◐" },
+    { id: "background", label: "Background", glyph: "◐" },
     { id: "text", label: "Text", glyph: "T" },
     { id: "stickers", label: "Stickers", glyph: "★" },
     { id: "layers", label: "Layers", glyph: "☰" },
@@ -909,13 +1125,39 @@
         design.layers = design.layers.filter(function (l) { return l.id !== layer.id; });
         selectedId = design.layers.length ? design.layers[design.layers.length - 1].id : null;
       });
-      renderPanel(); toast("Layer deleted. Undo can bring it back.");
+      renderPanel();
+      toast("Layer deleted.", null, "Undo", function () { $("undoBtn").click(); });
     }));
   }
 
   function panelDrafts(body) {
     body.appendChild(wideBtn("Save current design as draft", "btn-red", function () { saveDraft(false); }));
-    body.appendChild(para("Drafts stay on this device. Your current design is also kept automatically. Export a draft file to move a design to another device."));
+    body.appendChild(para("Drafts stay on this device. Your current design is also kept automatically, and replacing it keeps an automatic backup below. Export a draft file to move a design to another device."));
+    var backup = loadBackup();
+    if (backup) {
+      var bcard = el("div", "draft-row backup-row");
+      bcard.appendChild(el("strong", null, "Automatic backup: " + backup.design.name));
+      var bf = Core.FORMATS[backup.design.format];
+      bcard.appendChild(el("small", null, bf.label + " · " + backup.design.layers.length + " layers · " +
+        (backup.savedAt ? new Date(backup.savedAt).toLocaleString() : "saved backup") +
+        (backup.reason ? " · " + backup.reason : "")));
+      var brow = el("div", "row");
+      var restore = el("button", "btn-gold", "Restore backup"); restore.type = "button";
+      restore.addEventListener("click", function () {
+        if (replaceDesign(Core.clone(backup.design), "Backup restored: " + backup.design.name)) {
+          openPanel("drafts");
+        }
+      });
+      var bfile = el("button", "btn-dark", "Draft file"); bfile.type = "button";
+      bfile.addEventListener("click", function () {
+        downloadBlob(new Blob([JSON.stringify(backup.design, null, 2)], { type: "application/json" }),
+          Core.exportFileName(backup.design, "png").replace(/\.png$/, ".arjo-story.json"));
+        toast("Backup draft file downloaded.");
+      });
+      brow.appendChild(restore); brow.appendChild(bfile);
+      bcard.appendChild(brow);
+      body.appendChild(bcard);
+    }
     var drafts = loadDrafts();
     if (!drafts.length) body.appendChild(el("div", "empty", "No saved drafts yet. Save this design to find it here later."));
     drafts.forEach(function (draft) {
@@ -928,8 +1170,9 @@
       var open = el("button", "btn-gold", "Open"); open.type = "button";
       open.addEventListener("click", function () {
         confirmDiscard("open this draft", function () {
-          replaceDesign(Core.clone(draft.design), "Draft opened: " + draft.name);
-          dirty = false; refreshMeta();
+          if (replaceDesign(Core.clone(draft.design), "Draft opened: " + draft.name)) {
+            dirty = false; restoredUnsaved = false; refreshMeta();
+          }
         });
       });
       var fileBtn = el("button", "btn-dark", "Draft file"); fileBtn.type = "button";
@@ -946,8 +1189,23 @@
           buttons: [
             { label: "Keep draft", cls: "btn-dark", fn: null },
             { label: "Delete draft", cls: "btn-red", fn: function () {
-              store(LS_DRAFTS, JSON.stringify(loadDrafts().filter(function (d) { return d.id !== draft.id; })));
-              renderPanel(); toast("Draft deleted.");
+              var before = loadDrafts();
+              var index = -1;
+              before.forEach(function (d, i) { if (d.id === draft.id) index = i; });
+              var removed = index >= 0 ? before[index] : draft;
+              var after = before.filter(function (d) { return d.id !== draft.id; });
+              if (!store(LS_DRAFTS, JSON.stringify(after))) { renderPanel(); return; }
+              renderPanel();
+              toast("Draft deleted: " + draft.name, null, "Undo", function () {
+                var current = loadDrafts();
+                if (!current.some(function (d) { return d.id === removed.id; })) {
+                  current.splice(Math.min(Math.max(index, 0), current.length), 0, removed);
+                  if (store(LS_DRAFTS, JSON.stringify(current.slice(0, Core.MAX_DRAFTS)))) {
+                    toast("Draft restored: " + removed.name);
+                    if (panel === "drafts") renderPanel();
+                  }
+                }
+              });
             } }
           ]
         });
@@ -995,7 +1253,8 @@
     var licensed = false;
     try { licensed = Core.validateLicenseKey(localStorage.getItem(LS_LICENSE) || "").valid; } catch (e) { licensed = false; }
     var card = el("div", "pro-card");
-    card.appendChild(el("h3", null, licensed ? "Pro is active on this device" : "Free is complete. Pro adds more."));
+    card.appendChild(el("h3", null, licensed ? "License recorded on this device" : "Free is complete. Pro adds more."));
+    if (licensed) card.appendChild(para("Your license key is stored on this device. Pro features arrive in a future update; everything in this build remains free and unlocked."));
     card.appendChild(para("All templates, filters, stickers, drafts, and exact-size watermark-free export are free. Nothing essential is locked."));
     var list = el("ul", "check-list");
     ["Brand kit: saved colors, fonts, and logo layer", "Batch export in every format at once", "Priority support from A.R.J"].forEach(function (item) {
@@ -1147,11 +1406,33 @@
     if (file.size > 8 * 1024 * 1024) { toast("That draft file is too large."); return; }
     file.text().then(function (text) {
       var parsed;
-      try { parsed = JSON.parse(text); } catch (err) { toast("That file is not a valid draft."); return; }
-      var clean = Core.sanitizeDesign(parsed && parsed.design ? parsed.design : parsed);
-      if (!clean) { toast("That file is not a valid ARJO Story draft."); return; }
-      confirmDiscard("import this draft", function () { replaceDesign(clean, "Draft imported: " + clean.name); });
-    }).catch(function () { toast("That draft file could not be read."); });
+      try { parsed = JSON.parse(text); } catch (err) { toast("That file is not a valid draft.", "error"); return; }
+      var result = Core.validateImport(parsed);
+      if (!result) { toast("That file is not a valid ARJO Story draft.", "error"); return; }
+      var clean = result.design;
+      var f = Core.FORMATS[clean.format];
+      var lines = [
+        "\u201C" + clean.name + "\u201D",
+        f.label + " · " + f.width + " × " + f.height + " px · " + clean.layers.length + " layers" +
+          (result.photos ? " · " + result.photos + " photo" + (result.photos === 1 ? "" : "s") : "")
+      ];
+      result.warnings.forEach(function (w) { lines.push(w); });
+      lines.push(dirty || restoredUnsaved
+        ? "Your current design will be kept as an automatic backup in Drafts before it is replaced."
+        : "This will replace the current design. Undo can bring the previous design back in this session.");
+      var buttons = [{ label: "Cancel", cls: "btn-dark", fn: null }];
+      if (dirty) {
+        buttons.push({ label: "Save current draft first", cls: "btn-gold", fn: function () {
+          saveDraft(true, function (saved) {
+            if (saved) replaceDesign(clean, "Draft imported: " + clean.name);
+          });
+        } });
+      }
+      buttons.push({ label: "Import draft", cls: "btn-red", fn: function () {
+        replaceDesign(clean, "Draft imported: " + clean.name);
+      } });
+      showModal({ title: "Import this draft?", body: lines.join("\n"), buttons: buttons });
+    }).catch(function () { toast("That draft file could not be read.", "error"); });
   });
 
   /* ---------- keyboard, back, lifecycle ---------- */
@@ -1183,13 +1464,14 @@
     else if (e.key === "Delete" || e.key === "Backspace") {
       design.layers = design.layers.filter(function (l) { return l.id !== layer.id; });
       selectedId = design.layers.length ? design.layers[design.layers.length - 1].id : null;
-      toast("Layer deleted. Undo can bring it back.");
+      toast("Layer deleted.", null, "Undo", function () { $("undoBtn").click(); });
     } else handled = false;
     if (handled) { e.preventDefault(); dirty = true; endTransient(); afterChange(true); }
     else transientSnapshot = null;
   });
   window.addEventListener("beforeunload", function (e) {
-    if (dirty) { e.preventDefault(); e.returnValue = ""; }
+    /* The current design autosaves, so only warn when that save failed. */
+    if (!autosaveOk) { e.preventDefault(); e.returnValue = ""; }
   });
   var resizeObserver = null;
   if (window.ResizeObserver) {
@@ -1199,6 +1481,12 @@
     window.addEventListener("resize", fitCanvas);
   }
   window.addEventListener("pagehide", function () {
+    /* Flush only a pending debounced autosave. Writing unconditionally
+       would let a stale tab overwrite a newer design saved by another tab. */
+    if (autosaveTimer) {
+      clearTimeout(autosaveTimer); autosaveTimer = null;
+      try { localStorage.setItem(LS_CURRENT, JSON.stringify(Core.sanitizeDesign(design) || design)); } catch (e) { /* already reported */ }
+    }
     if (resizeObserver) resizeObserver.disconnect();
     clearTimeout(toastTimer);
     objectUrls.forEach(function (u) { URL.revokeObjectURL(u); });
@@ -1216,6 +1504,7 @@
   refreshMeta();
   requestAnimationFrame(fitCanvas);
   setTimeout(function () {
-    if (!localStorage.getItem(LS_CURRENT)) toast("Welcome to ARJO Story. Pick a template, edit the words, export exact-size with no watermark.");
+    if (corruptNotice) toast(corruptNotice, "error");
+    else if (!localStorage.getItem(LS_CURRENT)) toast("Welcome to ARJO Story. Pick a template, edit the words, export exact-size with no watermark.");
   }, 500);
 })();

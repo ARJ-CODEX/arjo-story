@@ -222,3 +222,123 @@ test("animation and performance rules", () => {
   assert.ok(app.includes("bgCache"), "background rendering is cached");
   assert.ok(app.includes("transientSnapshot"), "gestures do not serialize per input event");
 });
+
+test("strict import validation rejects non-designs and reports repairs", () => {
+  assert.equal(Core.validateImport({}), null);
+  assert.equal(Core.validateImport({ foo: 1 }), null);
+  assert.equal(Core.validateImport(null), null);
+  assert.equal(Core.validateImport("design"), null);
+  assert.equal(Core.validateImport({ layers: [], background: {}, format: "evil" }), null);
+  assert.equal(Core.validateImport({ layers: [], background: {}, version: 99 }), null);
+  assert.equal(Core.validateImport({ layers: "x", background: {} }), null);
+  const good = Core.validateImport(Core.blankDesign("wide"));
+  assert.ok(good && good.design.format === "wide" && good.warnings.length === 0);
+  const wrapped = Core.validateImport({ design: Core.blankDesign("square") });
+  assert.ok(wrapped && wrapped.design.format === "square");
+  const hostile = Core.validateImport({
+    version: 1, format: "story",
+    background: { kind: "photo", image: "javascript:alert(1)" },
+    layers: [{ type: "script" }, Core.textLayer("Hi"), { type: "photo", image: "data:text/html;base64,x" }]
+  });
+  assert.ok(hostile);
+  assert.equal(hostile.design.layers.length, 1);
+  assert.ok(hostile.warnings.length >= 2, hostile.warnings.join(";"));
+  const many = Core.validateImport({
+    version: 1, format: "story", background: { kind: "color", color: "#d90429" },
+    layers: Array.from({ length: 500 }, () => Core.shapeLayer("star"))
+  });
+  assert.equal(many.design.layers.length, Core.MAX_LAYERS);
+  assert.ok(many.warnings.some((w) => w.includes("60")));
+});
+
+test("history is byte-budgeted for photo-heavy designs", () => {
+  const bigPhoto = "data:image/jpeg;base64," + "A".repeat(700000);
+  const design = Core.blankDesign("story");
+  design.layers.push(Core.photoLayer(bigPhoto, { aspect: 1 }));
+  assert.ok(Core.estimateBytes(design) > 650000);
+  const h = Core.createHistory(50);
+  for (let i = 0; i < 50; i++) { design.name = "Design " + i; h.push(design); }
+  const sizes = h.sizes();
+  assert.ok(sizes.past >= 1 && sizes.past < 50, "past trimmed by bytes: " + sizes.past);
+  assert.ok(h.undo(design), "undo still works after trimming");
+});
+
+test("stress: many drafts, layers, hostile imports, long session", () => {
+  const start = Date.now();
+  // 40 drafts at the cap, each with many layers
+  const drafts = Array.from({ length: 80 }, (_, i) => {
+    const d = Core.applyTemplate(Core.TEMPLATES[i % Core.TEMPLATES.length].id, "story");
+    d.layers = d.layers.concat(Array.from({ length: 50 }, (_, j) => Core.shapeLayer(Core.SHAPES[j % 12])));
+    return { id: "draft-" + i, name: "Draft " + i, updatedAt: Date.now() - i * 1000, design: d };
+  });
+  const cleanDrafts = Core.sanitizeDraftList(drafts);
+  assert.equal(cleanDrafts.length, Core.MAX_DRAFTS);
+  const draftsJson = JSON.stringify(cleanDrafts);
+  assert.equal(Core.sanitizeDraftList(JSON.parse(draftsJson)).length, Core.MAX_DRAFTS);
+
+  // Hostile import fuzz: never throws, never returns an unsafe design
+  const junk = [undefined, null, 0, "", [], [null], { layers: [null, 42, "x", [], {}], background: [] },
+    { layers: [{ type: "text", text: "x".repeat(100000), size: Infinity, x: NaN }], background: { kind: "photo", image: "data:image/png;base64," + "A".repeat(7000000) } },
+    { layers: Array.from({ length: 10000 }, () => ({ type: "shape", shape: "star" })), background: {} }];
+  for (const item of junk) {
+    const result = Core.validateImport(item);
+    if (result) {
+      assert.ok(result.design.layers.length <= Core.MAX_LAYERS);
+      assert.ok(!JSON.stringify(result.design).includes("javascript:"));
+    }
+  }
+
+  // Long session: 3000 edit/undo/redo cycles stay bounded
+  const h = Core.createHistory(50);
+  let design = Core.blankDesign("story");
+  for (let i = 0; i < 3000; i++) {
+    h.push(design);
+    design = Core.clone(design);
+    design.name = "Session " + i;
+    design.layers[0].rotation = (i % 360) - 180;
+    design = Core.sanitizeDesign(design);
+    if (i % 500 === 499) { const prev = h.undo(design); assert.ok(prev); assert.ok(h.redo(prev)); }
+  }
+  assert.ok(h.sizes().past <= 50);
+  assert.ok(Date.now() - start < 15000, "stress within budget: " + (Date.now() - start) + "ms");
+});
+
+test("date and filename edge cases", () => {
+  const drafts = Core.sanitizeDraftList([
+    { name: "Future", updatedAt: 99999999999999, design: Core.blankDesign("story") },
+    { name: "Negative", updatedAt: -5000, design: Core.blankDesign("story") },
+    { name: "Text date", updatedAt: "yesterday", design: Core.blankDesign("story") }
+  ]);
+  assert.ok(drafts[0].updatedAt <= 4102444800000);
+  assert.equal(drafts[1].updatedAt, 0);
+  assert.equal(drafts[2].updatedAt, 0);
+  const d = Core.blankDesign("story");
+  d.name = "★★★";
+  assert.equal(Core.exportFileName(d, "png"), "arjo-story-1080x1920.png");
+  d.name = "";
+  assert.ok(Core.exportFileName(d, "jpg").endsWith("-1080x1920.jpg"));
+});
+
+test("packaging and storage-safety wiring", () => {
+  const sw = read("sw.js");
+  assert.ok(sw.includes("arjo-story-v2"), "cache version bumped");
+  assert.ok(sw.includes('event.request.mode === "navigate"'), "offline navigation fallback");
+  for (const asset of ["index.html", "style.css", "core.js", "guide.js", "app.js",
+    "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
+    "icon-maskable-512.png", "apple-touch-icon.png", "favicon.ico"]) {
+    assert.ok(fs.existsSync(path.join(root, asset)), asset + " exists for SW cache");
+    assert.ok(sw.includes(asset), asset + " in SW cache list");
+  }
+  assert.ok(read("mobile/scripts/stage-web.mjs").includes('"sw.js"'), "Android staging includes sw.js");
+  assert.ok(read("desktop/package.json").includes("../sw.js"), "Windows packaging includes sw.js");
+  const app = read("app.js");
+  for (const needle of ["validateImport", "Import this draft?", "Automatic backup",
+    "Replace saved draft?", "Draft limit reached", "Not saved — storage full",
+    "preloadDesignImages", "preserveCorrupt", "drawCover(c, img, pb.w, pb.h, -pb.w / 2, -pb.h / 2)"]) {
+    assert.ok(app.includes(needle), needle);
+  }
+  assert.ok(!app.includes("Backgr."), "menu label is not truncated");
+  assert.ok(read("guide.js").includes("Importing a draft file"), "in-app guide covers import preview");
+  assert.ok(read("GUIDE.md").includes("automatic backup"), "GUIDE.md covers auto-backup");
+  assert.ok(read("README.md").includes("not eligible"), "README distribution note is consistent with proprietary license");
+});

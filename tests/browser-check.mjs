@@ -117,7 +117,7 @@ try {
   check("safe zone toggle present", await evalJs(`document.body.textContent.includes('Show safe zone guide')`));
 
   // Background gradient + filter
-  await clickMenu("Backgr."); await wait(300);
+  await clickMenu("Background"); await wait(300);
   check("gradients and filters", await evalJs(`document.querySelectorAll('.grad-swatch').length===8 && document.body.textContent.includes('Noir red')`));
   await evalJs(`document.querySelectorAll('.grad-swatch')[1].click()`); await wait(350);
 
@@ -155,6 +155,94 @@ try {
   // Escape closes panel
   await evalJs(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`); await wait(350);
   check("escape closes panel", await evalJs(`document.querySelector('#panel').classList.contains('hidden')`));
+
+  // Exact export dimensions for every format (intercept canvas size)
+  await evalJs(`window.__exports=[];const __orig=HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob=function(cb,type,q){window.__exports.push(this.width+'x'+this.height+' '+type);return __orig.call(this,cb,type,q)}`);
+  for (const [label, dims] of [["Story 9:16","1080x1920"],["Square 1:1","1080x1080"],["Portrait 4:5","1080x1350"],["Wide 16:9","1920x1080"]]) {
+    await clickMenu("Format"); await wait(250);
+    await clickText(label); await wait(350);
+    await clickMenu("Export"); await wait(250);
+    await clickText("Download PNG"); await wait(700);
+    const got = await evalJs(`window.__exports[window.__exports.length-1]`);
+    check("exact export " + label + " " + dims, got === dims + " image/png");
+  }
+
+  // Photo layer renders centered in its frame (pixel check)
+  await evalJs(`(()=>{const c=document.createElement('canvas');c.width=200;c.height=200;
+    const x=c.getContext('2d');x.fillStyle='#00c853';x.fillRect(0,0,200,200);
+    const d=JSON.parse(localStorage.getItem('arjo-story-current-v1'));
+    d.format='square';d.background={kind:'color',color:'#0b0b0f',gradient:'carbon',image:null,dim:0};
+    d.filter='none';d.effect='none';
+    d.layers=[{id:'photo-1',type:'photo',image:c.toDataURL('image/png'),x:0.5,y:0.5,size:800,rotation:0,opacity:1,radius:0,aspect:1}];
+    localStorage.setItem('arjo-story-current-v1',JSON.stringify(d));})()`);
+  await send("Page.navigate", { url: `http://127.0.0.1:${port}/` });
+  await wait(1500);
+  for (let i = 0; i < 20; i++) {
+    const px = await evalJs(`(()=>{const c=document.querySelector('#canvas');const x=c.getContext('2d');
+      const d=x.getImageData(Math.floor(c.width/2),Math.floor(c.height/2),1,1).data;return d[1]})()`);
+    if (px > 140) break;
+    await evalJs(`window.dispatchEvent(new Event('resize'))`);
+    await wait(300);
+  }
+  const centerPixel = await evalJs(`(()=>{const c=document.querySelector('#canvas');
+    const x=c.getContext('2d');const px=x.getImageData(Math.floor(c.width/2),Math.floor(c.height/2),1,1).data;
+    return px[0]+','+px[1]+','+px[2]})()`);
+  check("photo layer center pixel is photo green (" + centerPixel + ")",
+    await evalJs(`(()=>{const p=${JSON.stringify(centerPixel)}.split(',').map(Number);return p[1]>140&&p[0]<90})()`));
+
+  // Import preview: invalid file rejected, valid file previews then cancels
+  await clickMenu("Drafts"); await wait(300);
+  const importFile = async (name, text) => evalJs(`(()=>{const input=document.querySelector('#draftInput');
+    const dt=new DataTransfer();dt.items.add(new File([${JSON.stringify(text)}],${JSON.stringify(name)},{type:'application/json'}));
+    input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await importFile("bad.json", "{}"); await wait(500);
+  check("empty-object import rejected", await evalJs(`document.querySelector('#toast').textContent.includes('not a valid') && document.querySelector('#modalRoot').children.length===0`));
+  const validDraft = JSON.stringify({version:1,name:"Imported Sale",format:"portrait",
+    background:{kind:"gradient",gradient:"ruby",color:"#d90429",image:null,dim:0.1},filter:"none",effect:"none",
+    layers:[{id:"t1",type:"text",text:"IMPORTED",x:0.5,y:0.5,size:90,width:0.8,rotation:0,font:"display",color:"#fff8ec",align:"center",bold:true,italic:false,outline:0,outlineColor:"#0b0b0f",shadow:0,shadowColor:"#0b0b0f",lineHeight:1.1,letterSpacing:0,opacity:1}]});
+  await importFile("sale.arjo-story.json", validDraft); await wait(600);
+  check("import preview shows name/format/layers", await evalJs(`document.body.textContent.includes('Import this draft?') && document.body.textContent.includes('Imported Sale') && document.body.textContent.includes('1080 × 1350')`));
+  await clickText("Cancel"); await wait(300);
+  check("import cancel keeps current design", await evalJs(`JSON.parse(localStorage.getItem('arjo-story-current-v1')).format==='square'`));
+  await importFile("sale.arjo-story.json", validDraft); await wait(600);
+  await evalJs(`[...document.querySelectorAll('#modalRoot button')].find(b=>b.textContent.trim()==='Import draft')?.click()`); await wait(600);
+  check("import applies after preview", await evalJs(`document.querySelector('#formatMeta').textContent.includes('1080 × 1350')`));
+  check("auto-backup kept previous design", await evalJs(`(()=>{const b=JSON.parse(localStorage.getItem('arjo-story-backup-v1')||'null');return !!b && b.design.format==='square'})()`));
+
+  // Draft delete undo
+  await evalJs(`document.querySelector('#saveBtn').click()`); await wait(500);
+  await clickMenu("Drafts"); await wait(350);
+  check("backup card visible in drafts", await evalJs(`document.body.textContent.includes('Automatic backup')`));
+  const draftCount = await evalJs(`document.querySelectorAll('.draft-row:not(.backup-row)').length`);
+  await evalJs(`document.querySelector('.draft-row:not(.backup-row) .btn-danger').click()`); await wait(350);
+  await clickText("Delete draft"); await wait(500);
+  check("draft deleted with undo offered", await evalJs(`document.querySelector('#toast').textContent.includes('Draft deleted') && !!document.querySelector('.toast-action')`));
+  await evalJs(`document.querySelector('.toast-action').click()`); await wait(500);
+  check("draft delete undone", await evalJs(`document.querySelectorAll('.draft-row:not(.backup-row)').length === ${draftCount}`));
+
+  // Quota failure: save fails visibly, design not discarded
+  await evalJs(`window.__origSet=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(k,v){if(k==='arjo-story-drafts-v1')throw new DOMException('quota','QuotaExceededError');return window.__origSet.call(this,k,v)}`);
+  await evalJs(`(()=>{const i=document.querySelector('#designName');i.focus();i.value='Quota Test';i.dispatchEvent(new Event('input',{bubbles:true}));i.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await wait(300);
+  await evalJs(`document.querySelector('#newBtn').click()`); await wait(350);
+  check("unsaved modal before quota save", await evalJs(`document.body.textContent.includes('Unsaved changes')`));
+  await clickText("Save draft first"); await wait(600);
+  check("failed save does not discard design", await evalJs(`document.querySelector('#designName').value==='Quota Test' && document.querySelector('#toast').textContent.includes('Storage is full')`));
+  await evalJs(`Storage.prototype.setItem=window.__origSet`);
+
+  // Stress: 40 drafts render + many layers + repeated undo timing
+  const stress = await evalJs(`(()=>{const t0=performance.now();
+    const base=JSON.parse(localStorage.getItem('arjo-story-current-v1'));
+    const drafts=Array.from({length:40},(_,i)=>({id:'stress-'+i,name:'Stress draft '+i,updatedAt:Date.now()-i*60000,design:base}));
+    localStorage.setItem('arjo-story-drafts-v1',JSON.stringify(drafts));
+    return Math.round(performance.now()-t0)})()`);
+  await clickMenu("Templates"); await wait(250);
+  const renderStart = Date.now();
+  await clickMenu("Drafts"); await wait(800);
+  check("40 drafts render (" + (Date.now()-renderStart) + "ms)", await evalJs(`document.querySelectorAll('.draft-row:not(.backup-row)').length===40`));
+  console.log("stress seed ms:", stress, "drafts render ms:", Date.now()-renderStart);
 
   // Hostile stored design recovery
   await evalJs(`localStorage.setItem('arjo-story-current-v1', JSON.stringify({format:'evil',background:{kind:'photo',image:'javascript:alert(1)'},layers:[{type:'text',text:'<script>window.__xss2=1</'+'script>',size:1e9},{type:'photo',image:'data:text/html;base64,x'}]}))`);
