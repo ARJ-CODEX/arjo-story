@@ -66,3 +66,19 @@ apps. By A.R.J.
 - Never publish contributor credit without both verification and explicit consent; anonymous and pseudonymous reporting must remain available.
 - Keep private data, secrets, and sensitive security details out of public reports and contributor entries.
 - Credit is recognition only and does not change A.R.J ownership, copyright, licensing, payment, or decision authority.
+
+## Back law (2026-12-17)
+
+- Root-exit prompt was missing: Android Back / desktop close exited silently. The shipped Android shell is the manual WebView shell in `native-build/build-android-shells.py`, not Capacitor, so Capacitor `backButton` listeners never fire in the APK; the shell now delegates Back to `window.__arjBack()` and the web layer asks Stay/Exit at root, with stronger wording for unsaved data or running operations. Desktop close asks through `window.__arjRequestExit()`.
+- Lesson: verify which native shell actually ships before trusting framework back handlers; test root Back, dirty-form Back, and window close on a real device/desktop before release.
+
+## Permanent-test audit group B (2026-12-17)
+
+- DEFECT FIXED: staged APK launcher artwork filled ~94% of frame and had no round icon; inset to 75%, `ic_launcher_round` + `android:roundIcon` added.
+- Verified: export filename sanitises `../../` traversal, draft cap enforced, hostile import rejected.
+- Maskable icon regenerated opaque full-bleed (glossy black) with artwork fitted to the 66/108 safe-circle width; previously transparent corners and/or artwork beyond the safe circle (Canvas excepted, see its note).
+- Permanent regression tests: `tests/permanent-tests.test.mjs` (CSP/no inline styles, maskable opacity/safe circle, back-law presence, staged-APK dex completeness incl. inner classes + round icon + launcher inset, adversarial core inputs). E1 static/unit; Chromium CSP/overflow/back-dialog checks were E2 in the audit; real-phone install/launch/icon/back remains E4-pending and untested.
+- Root Back verified in Chromium: single `__arjBack()` opens Stay/Exit, Back while dialog = Stay (single dialog, no stacking).
+
+## Desktop overflow audit Group 7 (2026-12-17)
+- Electron/Xvfb at 800x600, 1024x768, 1280x800, default + 22px root font: #panel slideIn translateX(36px) pushed document scrollWidth to 1060px in a 1024px window, and the "Background" menu label spilled the 104px rail. Fixed in style.css (vertical entry animation, overflow-x:clip, 12px wrapping menu labels); SW cache arjo-story-v5, test pin updated. Re-test passes (118/118 with ARJO Canvas batch), suite 32/32. Real Windows desktop untested.

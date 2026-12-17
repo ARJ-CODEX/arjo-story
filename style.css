@@ -172,3 +172,18 @@ input[type="color"]{width:100%;height:48px;border:1px solid var(--line);border-r
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.001s!important;transition-duration:.001s!important}
 }
+
+/* A.R.J English locale template */
+input[type="number"], input[inputmode="numeric"], input[inputmode="decimal"] {
+  direction: ltr; text-align: left;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+/* Overflow audit 2026-12-17 (Group 7): #panel slideIn translateX(36px)
+   pushed document scrollWidth to 1060px in a 1024px window during the
+   entry animation. Clip horizontal spill and make the entry vertical. */
+html,body{overflow-x:clip}
+@keyframes slideIn{from{transform:translateY(18px);opacity:0}to{transform:none;opacity:1}}
+/* Overflow audit 2026-12-17 (Group 7): "Background" menu label (13.5px
+   bold) was wider than the 104px rail and spilled to the window edge. */
+.menu-item{font-size:12px;padding-inline:2px;min-width:0;overflow-wrap:anywhere;text-align:center}

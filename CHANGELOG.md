@@ -1,11 +1,18 @@
 # Changelog
 
+Official downloads: https://github.com/ARJ-CODEX/arjo-story/releases
+
 All notable changes to ARJO Story are recorded here. By A.R.J.
 
-## Unreleased
+## [1.0.3] - 2026-12-17
 
-- Added a prominent Download section near the top of the README and guide with the current development version, honest platform availability, official GitHub Releases link, install steps, checksum guidance, signing status, and changelog link.
+- Back law: Back on the main screen and closing the desktop window now ask Stay or Exit first, with a clear warning when unsaved work or a running operation would be lost. Internal Back stays immediate unless a form has unsaved changes.
 
+## 1.0.2 — 2026-12-16
+
+- Completeness audit: planned Pro features are labeled planned in the app, Android hardware Back closes the open panel before exiting, the Android setup script stages web code before creating the native project, and Android/Windows build workflows were added.
+
+- Added a prominent Download section near the top of the README and guide with the current release version, honest platform availability, official GitHub Releases link, install steps, checksum guidance, signing status, and changelog link.
 
 - Added an opt-in contributor-credit policy for verified bug reporters, with consent, privacy, and anti-spam safeguards.
 - Multi-tab safety: a design saved in another tab is adopted when this tab
