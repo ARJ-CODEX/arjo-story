@@ -10,11 +10,13 @@ Photos and designs stay on your device.
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.0.3 (2026-12-17)
+**Current version:** 1.0.4 (2026-12-22)
 
-**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/arjo-story/releases) (tag `v1.0.3`)
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/arjo-story/releases) (tag `v1.0.4`)
 
-Version 1.0.3 is a native Android release by A.R.J. Download `ARJO-Story-1.0.3-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
+Version 1.0.4 is a native Android release by A.R.J. Download `ARJO-Story-1.0.4-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed in this release.
 
 ### Verify before installing
 
@@ -64,14 +66,21 @@ after the first load.
 
 ## Android
 
-See `mobile/README.md`. The Android build uses Capacitor around the shared
-web code. A signed release needs your own signing key, which is never stored
-in this repository.
+The native Android shell in `android/` provides the system save dialog
+used by image and draft export. Build its APK from this repository with
+`python3 android/build.py` (see `android/README.md` for the SDK/JDK
+requirements); it produces an unsigned APK by default and a signed
+release APK when you provide your own keystore through the documented
+environment variables. No signing key is stored in this repository. The
+Capacitor build in `mobile/` (see `mobile/README.md`) wraps the same web
+code and exports through the system share sheet instead.
 
 ## Windows
 
 See `desktop/package.json`. The Windows build uses Electron with a sandboxed
-renderer, context isolation, and no Node access for the interface.
+renderer, context isolation, and no Node access for the interface. Image
+and draft export open the Windows save dialog and report success only
+after the file is written.
 `npm run dist` in `desktop/` produces an installer and a portable build.
 Unsigned builds may show an operating-system warning until a code-signing
 certificate is configured by A.R.J.

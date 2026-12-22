@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const www = path.join(root, "mobile", "www");
-const files = ["index.html", "style.css", "core.js", "guide.js", "app.js",
+const files = ["index.html", "style.css", "core.js", "guide.js", "app.js", "locale-en.js",
   "manifest.webmanifest", "sw.js", "icon.svg", "icon-192.png", "icon-512.png",
   "icon-maskable-512.png", "apple-touch-icon.png", "favicon.ico"];
 fs.rmSync(www, { recursive: true, force: true });

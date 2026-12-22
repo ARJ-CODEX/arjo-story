@@ -8,12 +8,13 @@
   var LS_BACKUP = "arjo-story-backup-v1";
   var LS_CURRENT_CORRUPT = "arjo-story-current-corrupt-v1", LS_DRAFTS_CORRUPT = "arjo-story-drafts-corrupt-v1";
 
+  var corruptNotice = null;
   var restoredDesign = loadCurrent();
   var design = restoredDesign || Core.blankDesign("story");
   /* A restored autosave is not yet a named draft: replacing it must keep an
      automatic backup even though it has no unsaved edits this session. */
   var restoredUnsaved = !!restoredDesign;
-  var autosaveOk = true, lastQuotaToast = 0, corruptNotice = null;
+  var autosaveOk = true, lastQuotaToast = 0;
   var selectedId = design.layers.length ? design.layers[design.layers.length - 1].id : null;
   var history = Core.createHistory(50);
   var dirty = false, panel = "templates", panelOpen = true, showSafe = true;
@@ -24,9 +25,22 @@
 
   function preserveCorrupt(key, raw) {
     /* Never silently destroy unreadable saved data: keep the raw copy under a
-       separate key so a later save cannot overwrite the only copy. */
-    try { if (!localStorage.getItem(key)) localStorage.setItem(key, raw); } catch (e) { /* storage already failing */ }
-    corruptNotice = "Some saved data could not be read. A backup copy was kept on this device; your current design is safe.";
+       separate key so a later save cannot overwrite the only copy. Claim a
+       backup only after the exact bytes are verified in storage; an older
+       copy under the key or a failed write is reported honestly. */
+    /* loadDrafts can run on every panel render; do not retry writing
+       the same large raw copy each time. */
+    var attempts = preserveCorrupt.attempts || (preserveCorrupt.attempts = {});
+    if (attempts[key] === raw) return;
+    attempts[key] = raw;
+    var kept = false;
+    try {
+      if (localStorage.getItem(key) !== raw) localStorage.setItem(key, raw);
+      kept = localStorage.getItem(key) === raw;
+    } catch (e) { kept = false; }
+    corruptNotice = kept
+      ? "Some saved data could not be read. A backup copy was kept on this device; your current design is safe."
+      : "Some saved data could not be read, and a backup copy could not be kept because storage is full. Your current design is safe; export it or delete old drafts.";
   }
   function loadCurrent() {
     var raw = null;
@@ -34,10 +48,17 @@
       raw = localStorage.getItem(LS_CURRENT);
       if (!raw) return null;
       var parsed = JSON.parse(raw);
-      var clean = Core.sanitizeDesign(parsed);
+      var report = {};
+      var clean = Core.sanitizeDesign(parsed, report);
       if (!clean || !parsed || typeof parsed !== "object" || !Array.isArray(parsed.layers)) {
         preserveCorrupt(LS_CURRENT_CORRUPT, raw);
         return null;
+      }
+      if (report.droppedForSize) {
+        corruptNotice = "This saved design was over the 7 MB design limit, so " +
+          report.droppedForSize + " photo" +
+          (report.droppedForSize === 1 ? " was" : "s were") +
+          " removed to fit. Export a draft file as a backup.";
       }
       return clean;
     } catch (e) {
@@ -53,7 +74,16 @@
       var parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) { preserveCorrupt(LS_DRAFTS_CORRUPT, raw); return []; }
       var clean = Core.sanitizeDraftList(parsed);
-      if (clean.length !== parsed.length) preserveCorrupt(LS_DRAFTS_CORRUPT, raw);
+      /* Preserve the raw list when sanitizing drops a draft or trims
+         an over-limit design, so the original bytes are never the
+         only copy lost to a later save of the cleaned list. */
+      var trimmed = parsed.some(function (d) {
+        return d && d.design &&
+          Core.estimateBytes(d.design) > Core.MAX_DESIGN_BYTES;
+      });
+      if (clean.length !== parsed.length || trimmed) {
+        preserveCorrupt(LS_DRAFTS_CORRUPT, raw);
+      }
       return clean;
     } catch (e) {
       if (raw) preserveCorrupt(LS_DRAFTS_CORRUPT, raw);
@@ -113,28 +143,134 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { t.classList.remove("show", "error", "has-action"); }, actionLabel ? 7000 : 3200);
   }
-  function fmt() { return Core.FORMATS[design.format]; }
+  function fmt() { return Core.FORMATS[design.format] || Core.FORMATS.story; }
   function selected() {
     for (var i = 0; i < design.layers.length; i++) if (design.layers[i].id === selectedId) return design.layers[i];
     return null;
   }
 
   /* ---------- image handling ---------- */
+  /* The cache must hold every photo of a maximum design at once: the
+     background plus MAX_LAYERS photo layers. A smaller cap evicted
+     photos from the same design during one draw, so they never all
+     appeared and export could not be complete. Eviction is oldest
+     first, so a full pass over the current design always leaves all
+     of its photos cached while older designs fall out. */
+  var IMAGE_CACHE_MAX = Core.MAX_LAYERS + 1;
+  function cacheImage(src, img) {
+    imageCache.set(src, img);
+    while (imageCache.size > IMAGE_CACHE_MAX) {
+      imageCache.delete(imageCache.keys().next().value);
+    }
+  }
+  /* Decoded-memory budget: the cache count cap alone still allowed
+     61 photos decoded full-size (over 120 megapixels at the import
+     cap, far more from a crafted draft). A photo whose header
+     declares dimensions past the hard guard is refused before any
+     decode, and retained photos are downscaled to a shared total
+     budget (Core.decodePlan) as each one loads, so the design being
+     drawn or exported stays complete but bounded. Downscaled photos
+     are cached as canvases, which draw exactly like images. */
+  var decodeRefused = new Set(), decodeRefusedToasted = false;
+  function drawableSize(img) {
+    if (!img) return { width: 0, height: 0 };
+    return {
+      width: img.naturalWidth || img.width || 0,
+      height: img.naturalHeight || img.height || 0
+    };
+  }
+  function isDrawable(img) {
+    if (!img) return false;
+    if (img.naturalWidth) return !!img.complete;
+    var size = drawableSize(img);
+    return !!(size.width && size.height);
+  }
+  function refuseOversizedPhoto(src) {
+    if (decodeRefused.has(src)) return true;
+    var dims = Core.photoDimensions ? Core.photoDimensions(src) : null;
+    if (!Core.photoTooLargeToDecode || !Core.photoTooLargeToDecode(dims)) {
+      return false;
+    }
+    decodeRefused.add(src);
+    if (!decodeRefusedToasted) {
+      decodeRefusedToasted = true;
+      if (typeof toast === "function") {
+        toast("A photo in this design is too large to open safely, so it was not loaded. Delete that photo layer or replace it with a smaller photo.", "error");
+      }
+    }
+    return true;
+  }
+  function downscaleCached(src, img, targetW, targetH) {
+    if (typeof document === "undefined" || !document.createElement) return img;
+    var size = drawableSize(img);
+    if (targetW >= size.width && targetH >= size.height) return img;
+    try {
+      var c = document.createElement("canvas");
+      c.width = Math.max(1, targetW);
+      c.height = Math.max(1, targetH);
+      var cx = c.getContext("2d");
+      if (!cx) return img;
+      cx.drawImage(img, 0, 0, c.width, c.height);
+      if (imageCache.get(src) === img) imageCache.set(src, c);
+      return c;
+    } catch (e) { return img; }
+  }
+  function enforceDecodeBudget() {
+    if (!Core.decodePlan) return;
+    var entries = [];
+    imageCache.forEach(function (img, src) {
+      if (isDrawable(img)) {
+        entries.push({ src: src, img: img, size: drawableSize(img) });
+      }
+    });
+    if (!entries.length) return;
+    var plan = Core.decodePlan(entries.map(function (e) { return e.size; }));
+    entries.forEach(function (entry, i) {
+      var target = plan[i];
+      if (target && (target.width < entry.size.width ||
+                     target.height < entry.size.height)) {
+        downscaleCached(entry.src, entry.img, target.width, target.height);
+      }
+    });
+  }
+  /* Images that already carry the draw-on-load listener, so a draw
+     during a preload still repaints when the photo arrives without
+     stacking a new listener on every frame. */
+  var imageDrawWaiters = typeof WeakSet !== "undefined" ? new WeakSet() : null;
+  function ensureDrawListener(src, img) {
+    if (imageDrawWaiters) {
+      if (imageDrawWaiters.has(img)) return;
+      imageDrawWaiters.add(img);
+    }
+    /* addEventListener, never onload assignment: preloadDesignImages
+       may be waiting on this same image, and neither side may
+       overwrite the other side's handler. */
+    img.addEventListener("load", function () {
+      enforceDecodeBudget(); bgCache.key = ""; draw();
+    });
+    img.addEventListener("error", function () {
+      if (imageCache.get(src) === img) imageCache.delete(src);
+    });
+  }
   function getImage(src) {
     if (!src) return null;
+    if (refuseOversizedPhoto(src)) return null;
     var img = imageCache.get(src);
-    if (img) return img.complete && img.naturalWidth ? img : null;
+    if (img) {
+      if (isDrawable(img)) return img;
+      if (!img.complete) ensureDrawListener(src, img);
+      return null;
+    }
     img = new Image();
-    img.onload = function () { bgCache.key = ""; draw(); };
-    img.onerror = function () { imageCache.delete(src); };
+    ensureDrawListener(src, img);
     img.src = src;
-    imageCache.set(src, img);
-    if (imageCache.size > 24) imageCache.delete(imageCache.keys().next().value);
+    cacheImage(src, img);
     return null;
   }
   function drawCover(c, img, w, h, originX, originY) {
-    var scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
-    var dw = img.naturalWidth * scale, dh = img.naturalHeight * scale;
+    var size = drawableSize(img);
+    var scale = Math.max(w / size.width, h / size.height);
+    var dw = size.width * scale, dh = size.height * scale;
     c.drawImage(img, (originX || 0) + (w - dw) / 2, (originY || 0) + (h - dh) / 2, dw, dh);
   }
 
@@ -435,10 +571,63 @@
       refreshMeta();
     }, 600);
   }
+  /* Sanitize into the existing design/layer objects instead of replacing
+     them. Panel controls close over the selected layer object; swapping in
+     sanitized copies detached those controls, so later slider/text edits
+     mutated a dead layer and layer-order actions saw indexOf(layer) === -1
+     (Bring forward then deleted the last layer and re-inserted the stale
+     one). Reusing the objects keeps every control bound to the live layer. */
+  function sanitizeInPlace() {
+    var clean = Core.sanitizeDesign(design);
+    if (!clean) { design = Core.blankDesign("story"); return; }
+    design.version = clean.version;
+    design.name = clean.name;
+    design.format = clean.format;
+    if (!design.background || typeof design.background !== "object") design.background = {};
+    Object.assign(design.background, clean.background);
+    design.filter = clean.filter;
+    design.effect = clean.effect;
+    var reused = [], used = [];
+    clean.layers.forEach(function (cleanLayer) {
+      var live = null;
+      for (var i = 0; i < design.layers.length; i++) {
+        if (used.indexOf(i) < 0 && design.layers[i] && design.layers[i].id === cleanLayer.id) {
+          live = design.layers[i]; used.push(i); break;
+        }
+      }
+      if (!live) { reused.push(cleanLayer); return; }
+      Object.keys(live).forEach(function (key) {
+        if (!Object.prototype.hasOwnProperty.call(cleanLayer, key)) delete live[key];
+      });
+      Object.assign(live, cleanLayer);
+      reused.push(live);
+    });
+    design.layers = reused;
+  }
+  /* Rebuild the open panel after a transient edit so displayed values match
+     the sanitized design, keeping scroll position and, for slider/color
+     controls, keyboard focus. Text fields are leaving focus when their
+     change event fires, so focus is not pulled back into them. */
+  function refreshPanelAfterTransient() {
+    if (!panelOpen || ["text", "layers", "background", "format"].indexOf(panel) < 0) return;
+    var body = $("panelBody");
+    var scroll = body ? body.scrollTop : 0;
+    var active = document.activeElement;
+    var keepFocus = active && body && body.contains(active) &&
+      active.tagName === "INPUT" && (active.type === "range" || active.type === "color")
+      ? active.getAttribute("aria-label") : null;
+    renderPanel();
+    body = $("panelBody");
+    if (body) body.scrollTop = scroll;
+    if (keepFocus && body) {
+      var next = body.querySelector('input[aria-label="' + keepFocus.replace(/"/g, '\\"') + '"]');
+      if (next) next.focus({ preventScroll: true });
+    }
+  }
   function afterChange(markDirty) {
     if (markDirty !== false) dirty = true;
     if (transientSnapshot) { scheduleAutosave(); refreshMeta(); draw(); return; }
-    design = Core.sanitizeDesign(design) || Core.blankDesign("story");
+    sanitizeInPlace();
     if (selectedId && !selected()) selectedId = design.layers.length ? design.layers[design.layers.length - 1].id : null;
     store(LS_CURRENT, JSON.stringify(design));
     bgCache.key = "";
@@ -454,10 +643,12 @@
     if (transientSnapshot && JSON.stringify(transientSnapshot) !== JSON.stringify(design)) {
       history.push(transientSnapshot);
       dirty = true;
-      design = Core.sanitizeDesign(design) || design;
+      sanitizeInPlace();
+      if (selectedId && !selected()) selectedId = design.layers.length ? design.layers[design.layers.length - 1].id : null;
       store(LS_CURRENT, JSON.stringify(design));
       bgCache.key = "";
       refreshMeta(); draw();
+      refreshPanelAfterTransient();
     }
     transientSnapshot = null;
   }
@@ -520,10 +711,31 @@
     modal.appendChild(row);
     back.appendChild(modal);
     back.addEventListener("pointerdown", function (e) { if (e.target === back) closeModal(); });
+    /* Focus trap: Tab cycles inside the modal while it is open, and
+       focus returns to the opener when it closes. */
+    modalLastFocus = document.activeElement;
+    back.addEventListener("keydown", function (e) {
+      if (e.key !== "Tab") return;
+      var buttons = row.querySelectorAll("button");
+      if (!buttons.length) return;
+      var firstBtn = buttons[0], lastBtn = buttons[buttons.length - 1];
+      if (e.shiftKey && document.activeElement === firstBtn) {
+        e.preventDefault(); lastBtn.focus();
+      } else if (!e.shiftKey && document.activeElement === lastBtn) {
+        e.preventDefault(); firstBtn.focus();
+      }
+    });
     root.appendChild(back);
     var first = row.querySelector("button"); if (first) first.focus();
   }
-  function closeModal() { $("modalRoot").textContent = ""; }
+  var modalLastFocus = null;
+  function closeModal() {
+    $("modalRoot").textContent = "";
+    if (modalLastFocus && modalLastFocus.focus && document.contains(modalLastFocus)) {
+      modalLastFocus.focus({ preventScroll: true });
+    }
+    modalLastFocus = null;
+  }
   function modalOpen() { return $("modalRoot").children.length > 0; }
 
   /* ---------- drafts ---------- */
@@ -542,8 +754,54 @@
     var drafts = loadDrafts();
     var existing = -1;
     drafts.forEach(function (d, i) { if (d.name === design.name) existing = i; });
+    var existingId = existing >= 0 ? drafts[existing].id : null;
     function entryFor(name, id) {
       return { id: id || Core.uid("draft"), name: name, updatedAt: Date.now(), design: Core.clone(design) };
+    }
+    /* A confirmation modal can stay open while another tab adds,
+       edits, or deletes drafts. Writing the list captured when the
+       modal opened would silently drop that tab's drafts or bring
+       back deleted ones, so every confirm re-reads the stored list
+       and applies only this save to the fresh list. Removing the
+       oldest draft at the cap is allowed only for the exact draft
+       the user was shown; if the oldest changed meanwhile, ask again
+       naming the new oldest. */
+    function applySave(mode, confirmedOldestId) {
+      var fresh = loadDrafts();
+      var idx = -1;
+      fresh.forEach(function (d, i) { if (existingId && d.id === existingId) idx = i; });
+      var next = fresh.slice();
+      if (mode === "replace" && idx >= 0) {
+        next[idx] = entryFor(design.name, existingId);
+        writeDrafts(next, silent, onDone);
+        return;
+      }
+      /* Inserting a new entry: a plain save, Keep both, or Replace
+         whose target draft was deleted in another tab meanwhile. */
+      var name = mode === "keepBoth"
+        ? (design.name + " copy").slice(0, 80) : design.name;
+      if (fresh.length >= Core.MAX_DRAFTS) {
+        var oldest = fresh[fresh.length - 1];
+        if (confirmedOldestId !== oldest.id) {
+          showModal({
+            title: "Draft limit reached",
+            body: "You have " + Core.MAX_DRAFTS + " drafts. " +
+              (mode === "keepBoth" ? "Keeping both" : "Saving this one") +
+              " removes the oldest draft, \u201C" + oldest.name + "\u201D. Continue?",
+            buttons: [
+              { label: "Cancel", cls: "btn-dark", fn: function () { if (onDone) onDone(false); } },
+              { label: mode === "keepBoth" ? "Keep both and remove oldest" : "Save and remove oldest",
+                cls: "btn-red", fn: function () { applySave(mode, oldest.id); } }
+            ]
+          });
+          return;
+        }
+        next.unshift(entryFor(name));
+        writeDrafts(next.slice(0, Core.MAX_DRAFTS), silent, onDone);
+        return;
+      }
+      next.unshift(entryFor(name));
+      writeDrafts(next, silent, onDone);
     }
     if (existing >= 0 && JSON.stringify(drafts[existing].design) !== JSON.stringify(design)) {
       showModal({
@@ -551,31 +809,8 @@
         body: "A draft named \u201C" + design.name + "\u201D already exists on this device. Replace it, keep both, or cancel?",
         buttons: [
           { label: "Cancel", cls: "btn-dark", fn: function () { if (onDone) onDone(false); } },
-          { label: "Keep both", cls: "btn-gold", fn: function () {
-              var copyName = (design.name + " copy").slice(0, 80);
-              var next = drafts.slice(); next.unshift(entryFor(copyName));
-              if (next.length > Core.MAX_DRAFTS) {
-                /* Keeping both at the cap would silently drop the oldest
-                   draft; ask first, exactly like a normal save at the cap. */
-                var oldest = drafts[drafts.length - 1];
-                showModal({
-                  title: "Draft limit reached",
-                  body: "You have " + Core.MAX_DRAFTS + " drafts. Keeping both removes the oldest draft, \u201C" + oldest.name + "\u201D. Continue?",
-                  buttons: [
-                    { label: "Cancel", cls: "btn-dark", fn: function () { if (onDone) onDone(false); } },
-                    { label: "Keep both and remove oldest", cls: "btn-red", fn: function () {
-                        writeDrafts(next.slice(0, Core.MAX_DRAFTS), silent, onDone);
-                      } }
-                  ]
-                });
-                return;
-              }
-              writeDrafts(next, silent, onDone);
-            } },
-          { label: "Replace draft", cls: "btn-red", fn: function () {
-              var next = drafts.slice(); next[existing] = entryFor(design.name, drafts[existing].id);
-              writeDrafts(next, silent, onDone);
-            } }
+          { label: "Keep both", cls: "btn-gold", fn: function () { applySave("keepBoth", null); } },
+          { label: "Replace draft", cls: "btn-red", fn: function () { applySave("replace", null); } }
         ]
       });
       return;
@@ -588,13 +823,14 @@
         buttons: [
           { label: "Cancel", cls: "btn-dark", fn: function () { if (onDone) onDone(false); } },
           { label: "Save and remove oldest", cls: "btn-red", fn: function () {
-              var next = drafts.slice(); next.unshift(entryFor(design.name));
-              writeDrafts(next.slice(0, Core.MAX_DRAFTS), silent, onDone);
+              applySave("new", oldest.id);
             } }
         ]
       });
       return;
     }
+    /* No modal: load and write happen in the same turn, so the list
+       cannot change in between. */
     var next2 = drafts.slice();
     if (existing >= 0) next2[existing] = entryFor(design.name, drafts[existing].id);
     else next2.unshift(entryFor(design.name));
@@ -608,19 +844,170 @@
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
   }
+  /* Android WebView cannot download blob: URLs, so a blob anchor there
+     saves nothing. Export therefore uses a real native path first: the
+     ArjoNativeSave system save dialog (SAF) in the Android shell,
+     Capacitor Filesystem + Share with files:[uri], or the Electron save
+     dialog on Windows. The success toast is shown only after the native
+     side reports the file written; a Capacitor share sheet finishing is
+     reported as handed to the chosen app, not as saved. Cancel and
+     failure are reported honestly. Only a plain browser keeps the blob
+     download. A shell without any save bridge must never fake success. */
+  var nativeSavePending = null, lastExportCacheName = null;
+  window.__arjoStorySaved = function (status) {
+    if (!nativeSavePending) return;
+    var pending = nativeSavePending;
+    nativeSavePending = null;
+    if (status === "saved") toast(pending.successMsg);
+    else if (status === "cancelled") toast("Save cancelled. Nothing was written.");
+    else if (status === "busy") toast("Finish the current save first.");
+    else if (status === "too-large") toast("That file is too large to save on Android.", "error");
+    else toast("Save failed. Please try again.", "error");
+  };
+  function blobToBase64(blob) {
+    return blob.arrayBuffer().then(function (buf) {
+      var bytes = new Uint8Array(buf), binary = "", chunk = 0x8000;
+      for (var i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+      }
+      return btoa(binary);
+    });
+  }
+  function saveBlob(blob, filename, successMsg) {
+    if (nativeSavePending) { toast("Finish the current save first."); return; }
+    var bridge = window.ArjoNativeSave;
+    if (bridge && typeof bridge.saveBase64 === "function") {
+      if (blob.size > 40 * 1024 * 1024) {
+        toast("That file is too large to save on Android.", "error");
+        return;
+      }
+      nativeSavePending = { successMsg: successMsg, filename: filename };
+      blobToBase64(blob).then(function (base64) {
+        try {
+          bridge.saveBase64(filename, blob.type || "application/octet-stream", base64);
+          toast("Choose where to save " + filename);
+        } catch (e) {
+          nativeSavePending = null;
+          toast("Save failed. Please try again.", "error");
+        }
+      }).catch(function () {
+        nativeSavePending = null;
+        toast("Save failed. Please try again.", "error");
+      });
+      return;
+    }
+    var plugins = window.Capacitor && window.Capacitor.Plugins;
+    if (plugins && plugins.Filesystem && plugins.Share) {
+      nativeSavePending = { successMsg: successMsg, filename: filename };
+      var fs = plugins.Filesystem;
+      var cleanup = function (name) {
+        if (name) fs.deleteFile({ path: name, directory: "CACHE" }).catch(function () { /* already gone */ });
+      };
+      cleanup(lastExportCacheName);
+      lastExportCacheName = null;
+      blobToBase64(blob).then(function (base64) {
+        return fs.writeFile({ path: filename, data: base64, directory: "CACHE" });
+      }).then(function (written) {
+        lastExportCacheName = filename;
+        return plugins.Share.share({ title: filename, files: [written.uri] });
+      }).then(function () {
+        nativeSavePending = null;
+        /* The share sheet finishing proves the file was handed to the app
+           the user chose, not that it was saved to a folder. Say exactly
+           that instead of the export success message. */
+        toast("File handed to the app you chose in the share sheet.");
+      }).catch(function (err) {
+        nativeSavePending = null;
+        cleanup(filename);
+        if (lastExportCacheName === filename) lastExportCacheName = null;
+        if (err && /cancel/i.test(String(err.message || err))) {
+          toast("Save cancelled. Nothing was written.");
+        } else {
+          toast("Save failed. Please try again.", "error");
+        }
+      });
+      return;
+    }
+    var desktop = window.arjoStoryDesktop;
+    if (desktop && typeof desktop.saveFile === "function") {
+      nativeSavePending = { successMsg: successMsg, filename: filename };
+      blob.arrayBuffer().then(function (buf) {
+        return desktop.saveFile(filename, new Uint8Array(buf));
+      }).then(function (result) {
+        nativeSavePending = null;
+        if (result && result.outcome === "saved") toast(successMsg);
+        else if (result && result.outcome === "cancelled") toast("Save cancelled. Nothing was written.");
+        else toast("Save failed. Please try again.", "error");
+      }).catch(function () {
+        nativeSavePending = null;
+        toast("Save failed. Please try again.", "error");
+      });
+      return;
+    }
+    if (desktop || window.Capacitor) {
+      /* A native shell is present but its save bridge/plugins are missing:
+         a blob anchor would save nothing there, so never fake success. */
+      toast("Saving files is not available in this build. Update ARJO Story and try again.", "error");
+      return;
+    }
+    if (window.ArjNative && typeof window.ArjNative.exitApp === "function") {
+      /* Manual Android shell without a save bridge: blob downloads do
+         nothing there, so say so instead of toasting false success. */
+      toast("Saving files is not available in this Android build. Update ARJO Story and try again.", "error");
+      return;
+    }
+    downloadBlob(blob, filename);
+    toast(successMsg);
+  }
   function preloadDesignImages() {
     var srcs = [];
     if (design.background.kind === "photo" && design.background.image) srcs.push(design.background.image);
     design.layers.forEach(function (l) { if (l.type === "photo" && l.image) srcs.push(l.image); });
+    /* The same photo can be the background and several layers. Load
+       each distinct source once: duplicate waiters on one image used
+       to overwrite each other's onload, so all but the last waited
+       for the timeout and export stopped as if a photo had failed. */
+    srcs = srcs.filter(function (src, i) { return srcs.indexOf(src) === i; });
     return Promise.all(srcs.map(function (src) {
       return new Promise(function (resolve, reject) {
+        /* An oversized photo is never decoded; rejecting here makes
+           export/share stop with their honest message instead of
+           producing an incomplete image or exhausting memory. */
+        if (refuseOversizedPhoto(src)) {
+          reject(new Error("decode-budget")); return;
+        }
         var cached = imageCache.get(src);
-        if (cached && cached.complete && cached.naturalWidth) { resolve(); return; }
-        var img = cached || new Image();
-        var timer = setTimeout(function () { reject(new Error("timeout")); }, 8000);
-        img.onload = function () { clearTimeout(timer); bgCache.key = ""; resolve(); };
-        img.onerror = function () { clearTimeout(timer); imageCache.delete(src); reject(new Error("load")); };
-        if (!cached) { img.src = src; imageCache.set(src, img); }
+        if (cached && isDrawable(cached)) { resolve(); return; }
+        var img = cached;
+        if (img && img.complete && !img.naturalWidth) {
+          /* A finished-but-broken cache entry will never fire load
+             again; retry once with a fresh image so the failure is
+             reported promptly instead of after the timeout. */
+          imageCache.delete(src);
+          img = null;
+        }
+        if (!img) img = new Image();
+        var timer = null;
+        function cleanup() {
+          clearTimeout(timer);
+          img.removeEventListener("load", onLoad);
+          img.removeEventListener("error", onError);
+        }
+        function onLoad() {
+          cleanup(); enforceDecodeBudget(); bgCache.key = ""; resolve();
+        }
+        function onError() {
+          cleanup();
+          if (imageCache.get(src) === img) imageCache.delete(src);
+          reject(new Error("load"));
+        }
+        timer = setTimeout(function () { cleanup(); reject(new Error("timeout")); }, 8000);
+        /* Listeners, not onload assignment, so a concurrent draw or a
+           second preload (export while sharing) cannot clobber this
+           waiter, and this waiter cannot clobber theirs. */
+        img.addEventListener("load", onLoad);
+        img.addEventListener("error", onError);
+        if (img !== cached) { img.src = src; cacheImage(src, img); }
       });
     }));
   }
@@ -637,8 +1024,8 @@
       var out = renderExportCanvas();
       out.toBlob(function (blob) {
         if (!blob) { toast("Export failed in this browser. Try PNG instead.", "error"); return; }
-        downloadBlob(blob, Core.exportFileName(design, exportFormat));
-        toast("Exported " + f.width + " × " + f.height + " " + exportFormat.toUpperCase() + " with no watermark.");
+        saveBlob(blob, Core.exportFileName(design, exportFormat),
+          "Exported " + f.width + " × " + f.height + " " + exportFormat.toUpperCase() + " with no watermark.");
       }, exportFormat === "jpg" ? "image/jpeg" : "image/png", jpgQuality);
     }).catch(function () {
       toast("A photo in this design could not be loaded, so export was stopped instead of producing an incomplete image.", "error");
@@ -653,8 +1040,16 @@
         try { file = new File([blob], Core.exportFileName(design, "png"), { type: "image/png" }); }
         catch (e) { toast("Sharing is not available here. Use Export instead."); return; }
         if (navigator.canShare && navigator.canShare({ files: [file] })) {
-          navigator.share({ files: [file], title: design.name }).catch(function () { /* user cancelled */ });
-        } else toast("Sharing is not available here. Use Export instead.");
+          navigator.share({ files: [file], title: design.name }).catch(function (err) {
+            if (err && err.name === "AbortError") toast("Share cancelled. Nothing was shared.");
+            else toast("Sharing failed. Use Export instead.", "error");
+          });
+        } else {
+          var plugins = window.Capacitor && window.Capacitor.Plugins;
+          if (plugins && plugins.Filesystem && plugins.Share) {
+            saveBlob(blob, Core.exportFileName(design, "png"), "Image shared.");
+          } else toast("Sharing is not available here. Use Export instead.");
+        }
       }, "image/png");
     }).catch(function () {
       toast("A photo in this design could not be loaded, so sharing was stopped.", "error");
@@ -686,6 +1081,17 @@
         dataUrl = c.toDataURL("image/jpeg", 0.72);
       }
       if (!Core.safeImage(dataUrl)) { toast("That photo is too large to store. Choose a smaller photo.", "error"); return; }
+      /* Total design cap: refuse the add honestly instead of letting
+         a later sanitize silently drop photos to fit. Replacing the
+         background frees the old background photo's bytes. */
+      var projected = Core.estimateBytes(design) + dataUrl.length +
+        (photoMode === "background"
+          ? -(design.background.image ? design.background.image.length : 0)
+          : 512);
+      if (projected > Core.MAX_DESIGN_BYTES) {
+        toast("This design is at the 7 MB design limit. Delete a photo layer or use a smaller photo first.", "error");
+        return;
+      }
       var aspect = c.width / c.height;
       if (photoMode === "background") {
         commit(function () {
@@ -704,21 +1110,47 @@
         toast("This design is large. Export a draft file as a backup, and delete old drafts if saving fails.", "error");
       }
     }
-    /* Decode honoring photo orientation where supported, then downscale to
-       a 1440 px maximum side before storing. Fall back to a plain image. */
-    if (window.createImageBitmap) {
-      var bitmapPromise;
-      try {
-        bitmapPromise = createImageBitmap(file, { imageOrientation: "from-image" });
-      } catch (e) { bitmapPromise = null; }
-      if (bitmapPromise && bitmapPromise.then) {
-        bitmapPromise.then(function (bitmap) {
-          finishImport(bitmap, bitmap.width, bitmap.height);
-        }).catch(function () { loadViaImage(); });
+    /* Read the header first: a small file can still declare enormous
+       dimensions, and decoding it full-size can exhaust memory before
+       the 1440 px downscale ever runs. Oversized photos are refused
+       honestly; known large photos are resized during decode where
+       supported, honoring photo orientation. */
+    function startDecode(dims) {
+      if (Core.photoTooLargeToDecode && Core.photoTooLargeToDecode(dims)) {
+        toast("That photo's dimensions are too large to open safely. Choose a smaller photo.", "error");
         return;
       }
+      if (window.createImageBitmap) {
+        var opts = { imageOrientation: "from-image" };
+        if (dims && Math.max(dims.width, dims.height) > 1440) {
+          /* Only the long side: orientation may swap width/height,
+             and the long side stays the long side either way. */
+          if (dims.width >= dims.height) opts.resizeWidth = 1440;
+          else opts.resizeHeight = 1440;
+          opts.resizeQuality = "high";
+        }
+        var bitmapPromise;
+        try {
+          bitmapPromise = createImageBitmap(file, opts);
+        } catch (e) { bitmapPromise = null; }
+        if (bitmapPromise && bitmapPromise.then) {
+          bitmapPromise.then(function (bitmap) {
+            finishImport(bitmap, bitmap.width, bitmap.height);
+          }).catch(function () { loadViaImage(); });
+          return;
+        }
+      }
+      loadViaImage();
     }
-    loadViaImage();
+    var header = file.slice ? file.slice(0, 262144) : null;
+    if (header && header.arrayBuffer) {
+      header.arrayBuffer().then(function (buf) {
+        startDecode(Core.photoDimensionsFromBytes
+          ? Core.photoDimensionsFromBytes(new Uint8Array(buf)) : null);
+      }).catch(function () { startDecode(null); });
+    } else {
+      startDecode(null);
+    }
     function loadViaImage() {
       var url = URL.createObjectURL(file);
       objectUrls.push(url);
@@ -859,7 +1291,7 @@
       thumb.width = 270; thumb.height = 338;
       var saved = design, savedSel = selectedId;
       design = Core.applyTemplate(t.id, t.format);
-      var tf = Core.FORMATS[design.format];
+      var tf = Core.FORMATS[design.format] || Core.FORMATS.story;
       var c = thumb.getContext("2d");
       c.fillStyle = "#0b0b0f"; c.fillRect(0, 0, 270, 338);
       var scale = Math.min(270 / tf.width, 338 / tf.height);
@@ -1109,7 +1541,9 @@
     var orderRow = el("div", "row");
     orderRow.appendChild(wideBtn("Bring forward", "btn-dark", function () {
       var i = design.layers.indexOf(layer);
-      if (i < design.layers.length - 1) commit(function () {
+      /* A detached layer (index -1) must never splice: splice(-1, 1) would
+         delete the last layer and re-insert the stale one. */
+      if (i >= 0 && i < design.layers.length - 1) commit(function () {
         design.layers.splice(i, 1); design.layers.splice(i + 1, 0, layer);
       });
       renderPanel();
@@ -1124,7 +1558,13 @@
     body.appendChild(orderRow);
     var actRow = el("div", "row");
     actRow.appendChild(wideBtn("Duplicate", "btn-dark", function () {
+      if (design.layers.indexOf(layer) < 0) { renderPanel(); return; }
       if (design.layers.length >= Core.MAX_LAYERS) { toast("Layer limit reached (60)."); return; }
+      if (layer.type === "photo" &&
+          Core.estimateBytes(design) + layer.image.length + 512 > Core.MAX_DESIGN_BYTES) {
+        toast("This design is at the 7 MB design limit. Delete a photo layer first.", "error");
+        return;
+      }
       var copy = Core.clone(layer);
       copy.id = Core.uid(layer.type);
       copy.x = Core.clamp(copy.x + 0.04, 0, 1, 0.5);
@@ -1133,10 +1573,12 @@
       renderPanel(); toast("Layer duplicated.");
     }));
     actRow.appendChild(wideBtn("Center layer", "btn-dark", function () {
+      if (design.layers.indexOf(layer) < 0) { renderPanel(); return; }
       commit(function () { layer.x = 0.5; layer.y = 0.5; }); renderPanel();
     }));
     body.appendChild(actRow);
     body.appendChild(wideBtn("Delete selected layer", "btn-danger", function () {
+      if (design.layers.indexOf(layer) < 0) { renderPanel(); return; }
       commit(function () {
         design.layers = design.layers.filter(function (l) { return l.id !== layer.id; });
         selectedId = design.layers.length ? design.layers[design.layers.length - 1].id : null;
@@ -1146,6 +1588,39 @@
     }));
   }
 
+  /* Restore a deleted draft from Undo, re-reading the stored list so
+     drafts saved in another tab meanwhile are kept. At the cap, ask
+     before removing the oldest instead of slicing it away silently;
+     the consent covers only the exact oldest draft that was named. */
+  function restoreDeletedDraft(removed, index, confirmedOldestId) {
+    var current = loadDrafts();
+    if (current.some(function (d) { return d.id === removed.id; })) return;
+    if (current.length >= Core.MAX_DRAFTS) {
+      var oldest = current[current.length - 1];
+      if (confirmedOldestId !== oldest.id) {
+        showModal({
+          title: "Draft limit reached",
+          body: "You have " + Core.MAX_DRAFTS + " drafts. Restoring \u201C" +
+            removed.name + "\u201D removes the oldest draft, \u201C" +
+            oldest.name + "\u201D. Continue?",
+          buttons: [
+            { label: "Keep deleted", cls: "btn-dark", fn: null },
+            { label: "Restore and remove oldest", cls: "btn-red", fn: function () {
+                restoreDeletedDraft(removed, index, oldest.id);
+              } }
+          ]
+        });
+        return;
+      }
+      current = current.slice(0, Core.MAX_DRAFTS - 1);
+    }
+    current.splice(Math.min(Math.max(index, 0), current.length), 0, removed);
+    if (store(LS_DRAFTS, JSON.stringify(current))) {
+      toast("Draft restored: " + removed.name);
+      if (panel === "drafts") renderPanel();
+    }
+  }
+
   function panelDrafts(body) {
     body.appendChild(wideBtn("Save current design as draft", "btn-red", function () { saveDraft(false); }));
     body.appendChild(para("Drafts stay on this device. Your current design is also kept automatically, and replacing it keeps an automatic backup below. Export a draft file to move a design to another device."));
@@ -1153,7 +1628,7 @@
     if (backup) {
       var bcard = el("div", "draft-row backup-row");
       bcard.appendChild(el("strong", null, "Automatic backup: " + backup.design.name));
-      var bf = Core.FORMATS[backup.design.format];
+      var bf = Core.FORMATS[backup.design.format] || Core.FORMATS.story;
       bcard.appendChild(el("small", null, bf.label + " · " + backup.design.layers.length + " layers · " +
         (backup.savedAt ? new Date(backup.savedAt).toLocaleString("en-US") : "saved backup") +
         (backup.reason ? " · " + backup.reason : "")));
@@ -1166,9 +1641,9 @@
       });
       var bfile = el("button", "btn-dark", "Draft file"); bfile.type = "button";
       bfile.addEventListener("click", function () {
-        downloadBlob(new Blob([JSON.stringify(backup.design, null, 2)], { type: "application/json" }),
-          Core.exportFileName(backup.design, "png").replace(/\.png$/, ".arjo-story.json"));
-        toast("Backup draft file downloaded.");
+        saveBlob(new Blob([JSON.stringify(backup.design, null, 2)], { type: "application/json" }),
+          Core.exportFileName(backup.design, "png").replace(/\.png$/, ".arjo-story.json"),
+          "Backup draft file saved.");
       });
       brow.appendChild(restore); brow.appendChild(bfile);
       bcard.appendChild(brow);
@@ -1179,7 +1654,7 @@
     drafts.forEach(function (draft) {
       var card = el("div", "draft-row");
       card.appendChild(el("strong", null, draft.name));
-      var f = Core.FORMATS[draft.design.format];
+      var f = Core.FORMATS[draft.design.format] || Core.FORMATS.story;
       card.appendChild(el("small", null, f.label + " · " + draft.design.layers.length + " layers · " +
         (draft.updatedAt ? new Date(draft.updatedAt).toLocaleString("en-US") : "saved draft")));
       var row = el("div", "row");
@@ -1193,9 +1668,9 @@
       });
       var fileBtn = el("button", "btn-dark", "Draft file"); fileBtn.type = "button";
       fileBtn.addEventListener("click", function () {
-        downloadBlob(new Blob([JSON.stringify(draft.design, null, 2)], { type: "application/json" }),
-          Core.exportFileName(draft.design, "png").replace(/\.png$/, ".arjo-story.json"));
-        toast("Draft file downloaded.");
+        saveBlob(new Blob([JSON.stringify(draft.design, null, 2)], { type: "application/json" }),
+          Core.exportFileName(draft.design, "png").replace(/\.png$/, ".arjo-story.json"),
+          "Draft file saved.");
       });
       var del = el("button", "btn-danger", "Delete"); del.type = "button";
       del.addEventListener("click", function () {
@@ -1213,14 +1688,7 @@
               if (!store(LS_DRAFTS, JSON.stringify(after))) { renderPanel(); return; }
               renderPanel();
               toast("Draft deleted: " + draft.name, null, "Undo", function () {
-                var current = loadDrafts();
-                if (!current.some(function (d) { return d.id === removed.id; })) {
-                  current.splice(Math.min(Math.max(index, 0), current.length), 0, removed);
-                  if (store(LS_DRAFTS, JSON.stringify(current.slice(0, Core.MAX_DRAFTS)))) {
-                    toast("Draft restored: " + removed.name);
-                    if (panel === "drafts") renderPanel();
-                  }
-                }
+                restoreDeletedDraft(removed, index, null);
               });
             } }
           ]
@@ -1288,13 +1756,17 @@
     body.appendChild(wideBtn(licensed ? "Replace license key" : "Activate license", "btn-gold", function () {
       var result = Core.validateLicenseKey(input.value);
       if (!result.valid) { toast(result.reason); return; }
-      store(LS_LICENSE, input.value.trim().toUpperCase());
+      if (!store(LS_LICENSE, input.value.trim().toUpperCase())) {
+        toast("Storage is full, so the license key could not be recorded on this device.", "error");
+        return;
+      }
       toast(result.reason);
       renderPanel();
     }));
     if (licensed) {
       body.appendChild(wideBtn("Remove license from this device", "btn-dark", function () {
-        try { localStorage.removeItem(LS_LICENSE); } catch (e) { /* ignore */ }
+        try { localStorage.removeItem(LS_LICENSE); }
+        catch (e) { toast("The license key could not be removed from this device.", "error"); return; }
         toast("License removed from this device.");
         renderPanel();
       }));
@@ -1327,7 +1799,10 @@
     var sel = selected();
     if (sel) {
       var b = layerBounds(sel), local = toLocal(sel, p);
-      var handleR = Math.max(46, f.width * 0.055);
+      /* Hit area, not the drawn 30 px circle: at least a 44 CSS px
+         touch target at the canvas's displayed size. */
+      var handleR = Core.handleHitRadius(f.width,
+        canvas.getBoundingClientRect().width);
       if (Math.hypot(local.x - (b.w / 2 + 14), local.y - (b.h / 2 + 14)) < handleR) {
         drag = { mode: "resize", layer: sel, startDist: Math.max(20, Math.hypot(local.x, local.y)), startSize: sel.size, startWidth: sel.width };
         beginTransient(); try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* synthetic pointer */ } return;
@@ -1376,9 +1851,10 @@
   function endDrag() {
     if (!drag) return;
     drag = null;
+    /* endTransient refreshes Text/Layers controls with scroll preserved;
+       selection was already rendered on pointerdown. */
     endTransient();
     afterChange(dirty);
-    if (panel === "layers" || panel === "text") renderPanel();
   }
   canvas.addEventListener("pointerup", endDrag);
   canvas.addEventListener("pointercancel", endDrag);
@@ -1426,7 +1902,7 @@
       var result = Core.validateImport(parsed);
       if (!result) { toast("That file is not a valid ARJO Story draft.", "error"); return; }
       var clean = result.design;
-      var f = Core.FORMATS[clean.format];
+      var f = Core.FORMATS[clean.format] || Core.FORMATS.story;
       var lines = [
         "\u201C" + clean.name + "\u201D",
         f.label + " · " + f.width + " × " + f.height + " px · " + clean.layers.length + " layers" +
@@ -1500,10 +1976,12 @@
         bgCache.key = "";
         refreshMeta(); fitCanvas(); renderPanel();
         toast("This design was updated in another tab. The latest version is shown here.");
-      } else {
-        store(LS_BACKUP, JSON.stringify({ savedAt: Date.now(),
-          reason: "Saved in another tab", design: incoming }));
+      } else if (store(LS_BACKUP, JSON.stringify({ savedAt: Date.now(),
+          reason: "Saved in another tab", design: incoming }))) {
         toast("Another tab saved a different version. It was kept as the automatic backup; your edits here are unchanged.", "error");
+      } else {
+        /* The backup write failed: never claim the other version was kept. */
+        toast("Another tab saved a different version, but it could not be kept as a backup because storage is full. Your edits here are unchanged; export this design or delete old drafts.", "error");
       }
     } else if (e.key === LS_DRAFTS) {
       if (panel === "drafts") renderPanel();
@@ -1540,13 +2018,18 @@
     });
   }
 
-  /* Android hardware back: close the open panel first, then exit. */
+  /* Android hardware back: a single path for every shell. Capacitor
+     delivers backButton here; the manual Android shell calls
+     __arjBack() directly. Both must run the same Back-law handler
+     (exit dialog, guide, modal, panel, then Stay/Exit), never a
+     partial copy that bypasses the modal and dialog checks. */
   try {
     var capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
     if (capApp && capApp.addListener) {
       capApp.addListener("backButton", function () {
+        if (typeof window.__arjBack === "function") { window.__arjBack(); return; }
         if (panelOpen) closePanel();
-        else if (window.__arjRequestExit) window.__arjRequestExit(); else if (capApp.exitApp) capApp.exitApp();
+        else if (capApp.exitApp) capApp.exitApp();
       });
     }
   } catch (e) { /* native bridge unavailable; in-app menu still works */ }
@@ -1587,6 +2070,7 @@
     closeDialog(true);
     try {
       if (window.ArjNative && window.ArjNative.exitApp) { window.ArjNative.exitApp(); return; }
+      if (window.ArjoNativeSave && window.ArjoNativeSave.exitApp) { window.ArjoNativeSave.exitApp(); return; }
       var cap = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
       if (cap && cap.exitApp) { cap.exitApp(); return; }
     } catch (e) { /* desktop shell closes via the resolved promise */ }

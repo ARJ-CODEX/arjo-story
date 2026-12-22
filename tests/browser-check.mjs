@@ -110,6 +110,43 @@ try {
   check("undo enabled redo", await evalJs(`!document.querySelector('#redoBtn').disabled`));
   await evalJs(`document.querySelector('#redoBtn').click()`); await wait(350);
 
+  // Round-1: Text/Layers controls must stay live after endTransient, and
+  // Bring forward after a slider edit must move the selected layer, not
+  // delete the last one and restore a stale copy.
+  if (!(await evalJs(`document.querySelector('#panelTitle').textContent==='Layers' && !document.querySelector('#panel').classList.contains('hidden')`))) {
+    await clickMenu("Layers"); await wait(350);
+  }
+  const orderBefore = await evalJs(`JSON.parse(localStorage.getItem('arjo-story-current-v1')).layers.map(l=>l.id)`);
+  await evalJs(`document.querySelectorAll('.layer-row')[1].click()`); await wait(350);
+  const targetId = orderBefore[orderBefore.length - 2];
+  for (const size of [300, 420]) {
+    await evalJs(`(()=>{const s=document.querySelector('#panelBody input[aria-label="Size"]');
+      s.focus();s.value=${size};
+      s.dispatchEvent(new Event('input',{bubbles:true}));
+      s.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+    await wait(350);
+  }
+  check("layers size slider works twice after endTransient",
+    await evalJs(`(()=>{const d=JSON.parse(localStorage.getItem('arjo-story-current-v1'));
+      const l=d.layers.find(x=>x.id===${JSON.stringify(targetId)});return !!l && l.size===420})()`));
+  await clickText("Bring forward"); await wait(400);
+  check("bring forward moves selected layer, deletes nothing",
+    await evalJs(`(()=>{const ids=JSON.parse(localStorage.getItem('arjo-story-current-v1')).layers.map(l=>l.id);
+      return ids.length===${orderBefore.length}
+        && ids[ids.length-1]===${JSON.stringify(targetId)}
+        && ${JSON.stringify(orderBefore)}.every(id=>ids.includes(id))})()`));
+  await clickMenu("Text"); await wait(350);
+  await clickText("+ Add headline"); await wait(350);
+  for (const word of ["FIRST EDIT", "SECOND EDIT"]) {
+    await evalJs(`(()=>{const a=document.querySelector('#panelBody textarea');
+      a.focus();a.value=${JSON.stringify(word)};
+      a.dispatchEvent(new Event('input',{bubbles:true}));
+      a.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+    await wait(350);
+  }
+  check("text area works twice after endTransient",
+    await evalJs(`JSON.parse(localStorage.getItem('arjo-story-current-v1')).layers.some(l=>l.text==='SECOND EDIT')`));
+
   // Format switch to portrait exact size
   await clickMenu("Format"); await wait(300);
   await clickText("Portrait 4:5"); await wait(450);

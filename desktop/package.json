@@ -1,6 +1,6 @@
 {
   "name": "arjo-story-desktop",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "ARJO Story for Windows by A.R.J.",
   "author": "A.R.J",
   "homepage": "https://github.com/ARJ-CODEX/arjo-story",
@@ -25,6 +25,7 @@
     "appId": "com.arj.arjostory",
     "productName": "ARJO Story",
     "copyright": "Copyright (c) A.R.J. All rights reserved.",
+    "asar": true,
     "files": [
       "main.js",
       "preload.js",
@@ -33,6 +34,7 @@
       "../core.js",
       "../guide.js",
       "../app.js",
+      "../locale-en.js",
       "../sw.js",
       "../manifest.webmanifest",
       "../icon.svg",

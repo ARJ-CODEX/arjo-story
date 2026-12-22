@@ -7,11 +7,13 @@ on your device. This guide is also available inside the app under Guide.
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.0.3 (2026-12-17)
+**Current version:** 1.0.4 (2026-12-22)
 
-**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/arjo-story/releases) (tag `v1.0.3`)
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/arjo-story/releases) (tag `v1.0.4`)
 
-Version 1.0.3 is a native Android release by A.R.J. Download `ARJO-Story-1.0.3-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
+Version 1.0.4 is a native Android release by A.R.J. Download `ARJO-Story-1.0.4-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed in this release.
 
 ### Verify before installing
 
@@ -59,6 +61,11 @@ design has unsaved changes, the app asks first and offers to save a draft.
   and round the corners of.
 - Photos must be PNG, JPG, or WebP under 15 MB. They are resized on the
   device to a maximum side of 1440 pixels and never uploaded anywhere.
+- One design holds up to 7 MB of photos in total (background plus photo
+  layers). Adding or duplicating a photo past that limit is refused
+  with a clear message; delete a photo layer or use a smaller photo.
+  The limit keeps every exported draft file small enough to import
+  again.
 
 ## Text layers
 
@@ -126,7 +133,13 @@ as one step.
 
 - PNG keeps text and graphic edges crisp. JPG makes smaller files for
   photos; quality is adjustable.
-- Download saves the image at the exact format size.
+- Download saves the image at the exact format size. In the native
+  Android shell and on Windows it opens the system save dialog so you
+  choose where the file goes; the app only reports success after the
+  file is written, and cancelling the dialog saves nothing. In the
+  Capacitor Android build it opens the system share sheet, and the app
+  reports that the file was handed to the app you chose. Draft files
+  save the same way.
 - Share image uses the system share sheet where the platform supports it.
   If sharing is unavailable, use Download instead.
 - Before posting, check the headline is inside the safe zone and readable
@@ -156,11 +169,11 @@ Owner: A.R.J — https://github.com/ARJ-CODEX
 
 ## Platform notes
 
-- Android: install the signed release build provided by A.R.J, or install
-  the web version from the browser where supported. Photo import uses the
-  system picker.
-- Windows: use the installer or the portable build. Unsigned builds may
-  show an operating-system warning until code signing is configured.
+- Android: install the signed release build provided by A.R.J from the
+  official GitHub Releases page. Photo import uses the system picker.
+- Windows: build the installer or portable build from `desktop/` as
+  described in the README. Unsigned builds may show an operating-system
+  warning until code signing is configured.
 - The interface adapts: a side panel on wide screens and a bottom sheet
   with a tool strip on phones. Rotating the device keeps your design.
 
@@ -170,13 +183,16 @@ Owner: A.R.J — https://github.com/ARJ-CODEX
 - Text looks clipped: reduce text size or increase text width.
 - Text is hard to read over a photo: increase background dimming, or add an
   outline or shadow to the text.
-- Export does not download: allow downloads for the app or browser, then
-  try PNG.
+- Export does not save: complete the system save dialog and pick a
+  folder the app may write to, or finish the share sheet in the
+  Capacitor build; in a browser, allow downloads for the app, then try
+  PNG.
 - Storage is full: the status line says "Not saved". Export the design
   or a draft file first, then delete old drafts or drafts with large
   photos. A save that fails never discards your current design.
-- Saved data could not be read: the app keeps a backup copy of the
-  unreadable data on the device and tells you, instead of deleting it.
+- Saved data could not be read: the app tells you whether a backup copy
+  of the unreadable data could be kept on the device, instead of
+  deleting it silently.
 - Canvas feels small: close the tool panel, rotate the device, or choose a
   wider format.
 - A draft file will not import: it must be a draft file exported from
