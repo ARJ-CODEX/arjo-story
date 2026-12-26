@@ -1256,6 +1256,24 @@
       });
       nav.appendChild(b);
     });
+    var arjNav = el("nav", "arj-links"); arjNav.setAttribute("aria-label", "A.R.J links");
+    [["https://github.com/ARJ-CODEX", "A.R.J on GitHub", "GitHub", null],
+     ["https://arj-apps.pages.dev", "A.R.J apps", "A.R.J apps", "arj-home.webp"],
+     ["https://arj-donate.pages.dev", "Support A.R.J", "Support A.R.J", "arj-donate.webp"]].forEach(function (l) {
+      var a = el("a"); a.href = l[0]; a.target = "_blank"; a.rel = "noopener noreferrer";
+      a.setAttribute("aria-label", l[1]); a.title = l[2];
+      if (l[3]) { var img = el("img"); img.src = l[3]; img.alt = ""; a.appendChild(img); }
+      else {
+        var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("viewBox", "0 0 16 16"); svg.setAttribute("aria-hidden", "true");
+        var path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("d", "M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z");
+        svg.appendChild(path); a.appendChild(svg);
+      }
+      arjNav.appendChild(a);
+    });
+    nav.appendChild(arjNav);
+    var arjCopy = el("p", "arj-copy"); arjCopy.textContent = "\u00A9 A.R.J"; nav.appendChild(arjCopy);
   }
   function openPanel(id) {
     panel = id; panelOpen = true;
@@ -1747,7 +1765,7 @@
     card.appendChild(list);
     body.appendChild(card);
     body.appendChild(heading("License key"));
-    body.appendChild(para("If you received a license key from A.R.J, enter it here. Keys are checked on this device. No payment is taken inside this build, and no checkout is shown until a payment provider is configured by A.R.J."));
+    body.appendChild(para("If you received a license key from A.R.J, enter it here. Keys are checked on this device. No Pro checkout is configured and no payment is taken inside this build."));
     var input = document.createElement("input");
     input.type = "text"; input.placeholder = "ARJO-XXXX-XXXX-XXXX";
     input.setAttribute("aria-label", "License key");
@@ -1772,12 +1790,7 @@
       }));
     }
     body.appendChild(heading("Support the project"));
-    body.appendChild(para("Sponsor and payment options will be announced by A.R.J when configured. Until then, the honest status is: not yet available, and the free version remains fully usable."));
-    var link = el("a", null, "github.com/ARJ-CODEX");
-    link.href = "https://github.com/ARJ-CODEX";
-    link.target = "_blank"; link.rel = "noopener noreferrer";
-    link.style.color = "#f5d66e"; link.style.fontWeight = "700";
-    body.appendChild(link);
+    body.appendChild(para("To support A.R.J, use the coffee (donate) icon in the menu or at the bottom of the app — it opens the official donate page. Only trust donation details on that official page. The free version remains fully usable."));
   }
   /* ---------- canvas pointer interaction ---------- */
   function canvasPoint(e) {

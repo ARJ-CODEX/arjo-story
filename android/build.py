@@ -31,7 +31,8 @@ ASSETS = [
     "index.html", "style.css", "core.js", "guide.js", "app.js",
     "locale-en.js", "manifest.webmanifest", "sw.js", "icon.svg",
     "icon-192.png", "icon-512.png", "icon-maskable-512.png",
-    "apple-touch-icon.png", "favicon.ico", "GUIDE.md", "LICENSE",
+    "apple-touch-icon.png", "favicon.ico", "arj-home.webp",
+    "arj-donate.webp", "GUIDE.md", "LICENSE",
 ]
 
 

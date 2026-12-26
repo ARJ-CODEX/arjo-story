@@ -4,6 +4,10 @@ Official downloads: https://github.com/ARJ-CODEX/arjo-story/releases
 
 All notable changes to ARJO Story are recorded here. By A.R.J.
 
+## [1.0.5] - 2026-12-26
+
+- Added the A.R.J link icons (GitHub, apps home, and coffee donate) in the app. No Pro checkout is configured in this release, and no payment is taken in the app; to support A.R.J, use the coffee (donate) icon in the app or the official donate page: https://arj-donate.pages.dev. The free version is complete.
+
 ## [1.0.4] - 2026-12-22
 
 - Android 15 safe area: the app now pads its content by the status bar, navigation bar, display cutout, and keyboard insets, so the top bar and bottom menu are no longer hidden under the system bars on edge-to-edge devices.

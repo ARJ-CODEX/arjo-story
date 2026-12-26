@@ -321,7 +321,7 @@ test("date and filename edge cases", () => {
 
 test("packaging and storage-safety wiring", () => {
   const sw = read("sw.js");
-  assert.ok(sw.includes("arjo-story-v8"), "cache version bumped");
+  assert.ok(sw.includes("arjo-story-v10"), "cache version bumped");
   assert.ok(sw.includes('event.request.mode === "navigate"'), "offline navigation fallback");
   for (const asset of ["index.html", "style.css", "core.js", "guide.js", "app.js",
     "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",

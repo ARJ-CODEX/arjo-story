@@ -257,9 +257,9 @@ test("photo import guards dimensions and resizes during decode", () => {
 test("desktop build files cover every runtime asset and exist", () => {
   const desktopPkg = JSON.parse(
     fs.readFileSync(path.join(root, "desktop/package.json"), "utf8"));
-  assert.equal(desktopPkg.version, "1.0.4");
+  assert.equal(desktopPkg.version, "1.0.5");
   assert.equal(JSON.parse(
-    fs.readFileSync(path.join(root, "package.json"), "utf8")).version, "1.0.4");
+    fs.readFileSync(path.join(root, "package.json"), "utf8")).version, "1.0.5");
   assert.equal(desktopPkg.build.asar, true, "asar packaging is explicit");
   const files = desktopPkg.build.files;
   for (const entry of files) {
@@ -270,7 +270,7 @@ test("desktop build files cover every runtime asset and exist", () => {
 
   const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
   const runtime = new Set(
-    [...html.matchAll(/(?:src|href)="([^"#]+)"/g)].map((m) => m[1]));
+    [...html.matchAll(/(?:src|href)="([^"#]+)"/g)].map((m) => m[1]).filter((u) => !u.startsWith("http")));
   const manifest = JSON.parse(
     fs.readFileSync(path.join(root, "manifest.webmanifest"), "utf8"));
   manifest.icons.forEach((icon) => runtime.add(icon.src));

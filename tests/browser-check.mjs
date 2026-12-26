@@ -187,7 +187,7 @@ try {
   await clickMenu("Guide"); await wait(300);
   check("in-app guide complete", await evalJs(`document.querySelectorAll('.guide-item').length >= 12`));
   await clickMenu("Pro"); await wait(300);
-  check("pro honest, no fake checkout", await evalJs(`document.body.textContent.includes('No payment is taken') && document.body.textContent.includes('github.com/ARJ-CODEX')`));
+  check("pro honest, no fake checkout", await evalJs(`document.body.textContent.includes('no payment is taken') && document.body.textContent.includes('coffee (donate) icon') && !document.body.textContent.includes('will be announced by A.R.J when configured')`));
 
   // Escape closes panel
   await evalJs(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`); await wait(350);

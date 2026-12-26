@@ -152,7 +152,7 @@ test("Android shell builds from the repository with an honest asset list", () =>
 test("docs scope the released export fix and describe each save path", () => {
   for (const name of ["README.md", "GUIDE.md"]) {
     const text = read(name);
-    assert.match(text, /Current version:\*\* 1\.0\.4/, name);
+    assert.match(text, /Current version:\*\* 1\.0\.5/, name);
     assert.doesNotMatch(text, /Unreleased/, name);
     assert.match(text, /what changed in this release/, name);
   }

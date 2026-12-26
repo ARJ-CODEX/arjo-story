@@ -1,6 +1,6 @@
 {
   "name": "arjo-story-desktop",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "ARJO Story for Windows by A.R.J.",
   "author": "A.R.J",
   "homepage": "https://github.com/ARJ-CODEX/arjo-story",
@@ -39,6 +39,8 @@
       "../manifest.webmanifest",
       "../icon.svg",
       "../icon-192.png",
+      "../arj-home.webp",
+      "../arj-donate.webp",
       "../icon-512.png",
       "../icon-maskable-512.png",
       "../apple-touch-icon.png",
