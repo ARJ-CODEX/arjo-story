@@ -43,22 +43,22 @@ test("page opts into the full viewport the insets then trim", () => {
   assert.match(read("index.html"), /viewport-fit=cover/);
 });
 
-test("version 1.0.5 is consistent everywhere", () => {
+test("version 1.0.6 is consistent everywhere", () => {
   for (const f of ["package.json", "mobile/package.json", "desktop/package.json"]) {
-    assert.equal(JSON.parse(read(f)).version, "1.0.5", f);
+    assert.equal(JSON.parse(read(f)).version, "1.0.6", f);
   }
   for (const f of ["package-lock.json", "mobile/package-lock.json",
                    "desktop/package-lock.json"]) {
     const lock = JSON.parse(read(f));
-    assert.equal(lock.version, "1.0.5", f);
-    assert.equal(lock.packages[""].version, "1.0.5", f);
+    assert.equal(lock.version, "1.0.6", f);
+    assert.equal(lock.packages[""].version, "1.0.6", f);
   }
-  assert.match(manifest, /versionCode="10005"/);
-  assert.match(manifest, /versionName="1\.0\.5"/);
+  assert.match(manifest, /versionCode="10006"/);
+  assert.match(manifest, /versionName="1\.0\.6"/);
   for (const f of ["README.md", "GUIDE.md", "guide.js"]) {
-    assert.ok(read(f).includes("1.0.5"), f);
-    assert.ok(read(f).includes("ARJO-Story-1.0.5-android.apk"), f);
-    assert.ok(!read(f).includes("1.0.4"), f + " has no stale version");
+    assert.ok(read(f).includes("1.0.6"), f);
+    assert.ok(read(f).includes("ARJO-Story-1.0.6-android.apk"), f);
+    assert.ok(!read(f).includes("1.0.5"), f + " has no stale version");
   }
-  assert.match(read("CHANGELOG.md"), /## \[1\.0\.5\] - 2026-12-26/);
+  assert.match(read("CHANGELOG.md"), /## \[1\.0\.6\] - 2026-12-27/);
 });

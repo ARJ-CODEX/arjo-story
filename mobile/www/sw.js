@@ -1,5 +1,5 @@
 /* ARJO Story service worker. Copyright (c) A.R.J. All rights reserved. */
-const CACHE = "arjo-story-v10";
+const CACHE = "arjo-story-v11";
 const ASSETS = ["./", "index.html", "arj-home.webp", "arj-donate.webp", "style.css", "core.js", "guide.js", "app.js", "locale-en.js",
   "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png",
   "icon-maskable-512.png", "apple-touch-icon.png", "favicon.ico"];

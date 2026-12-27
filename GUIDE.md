@@ -1,17 +1,17 @@
 # ARJO Story — User Guide
 
-By A.R.J. ARJO Story makes story and post images on Android and Windows.
+ARJO Story makes story and post images on Android and Windows.
 It works fully offline, needs no account, and keeps your photos and designs
 on your device. This guide is also available inside the app under Guide.
 
 <!-- download-status:start -->
 ## Download
 
-**Current version:** 1.0.5 (2026-12-26)
+**Current version:** 1.0.6 (2026-12-27)
 
-**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/arjo-story/releases) (tag `v1.0.5`)
+**Official downloads:** [GitHub Releases](https://github.com/ARJ-CODEX/arjo-story/releases) (tag `v1.0.6`)
 
-Version 1.0.5 is a native Android release by A.R.J. Download `ARJO-Story-1.0.5-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
+Version 1.0.6 is a native Android release. Download `ARJO-Story-1.0.6-android.apk` from the official GitHub Releases page above; it is signed with the A.R.J Android release key. There is no Web/PWA release.
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed in this release.
 

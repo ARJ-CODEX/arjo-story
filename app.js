@@ -1748,7 +1748,7 @@
       card.appendChild(el("p", null, item.body));
       body.appendChild(card);
     });
-    body.appendChild(para("ARJO Story by A.R.J. Designs and photos stay on your device."));
+    body.appendChild(para("Designs and photos stay on your device."));
   }
 
   function panelPro(body) {

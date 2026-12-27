@@ -1,7 +1,7 @@
 {
   "name": "ARJO Story",
   "short_name": "ARJO Story",
-  "description": "Story and post image maker with templates, text, stickers, filters, drafts, and exact-size watermark-free export. By A.R.J.",
+  "description": "Story and post image maker with templates, text, stickers, filters, drafts, and exact-size watermark-free export.",
   "id": "./",
   "start_url": "./",
   "scope": "./",
